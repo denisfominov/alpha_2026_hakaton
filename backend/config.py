@@ -19,9 +19,9 @@ class Settings(BaseSettings):
 
     llm_base_url: str = ""
     llm_api_key: str = ""
-    llm_model_fast: str = "gemma-4-26b-a4b"
-    llm_model_reasoning: str = "glm-5.3-flash"
-    llm_model_general: str = "qwen3.6-35b-a3b"
+    llm_model_fast: str = "google/gemma-4-26b-a4b-it"
+    llm_model_reasoning: str = "z-ai/glm-5.3-flash"
+    llm_model_general: str = "qwen/qwen3.6-35b-a3b"
     llm_timeout_s: float = 60.0
 
 
