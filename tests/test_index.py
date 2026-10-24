@@ -1,5 +1,6 @@
 import pytest
 
+from backend.company import db
 from backend.company import index as index_module
 from backend.company.index import load_or_build, reference, targets
 from backend.company.profile import ProfileBuilder
@@ -7,8 +8,9 @@ from backend.company.profile import ProfileBuilder
 
 @pytest.fixture(scope="module")
 def built(data, tmp_path_factory):
-    cache = tmp_path_factory.mktemp("index") / "index.csv"
-    return load_or_build(data, ProfileBuilder(data), cache), cache
+    conn = db.connect(tmp_path_factory.mktemp("index") / "companies.db")
+    yield load_or_build(data, ProfileBuilder(data), conn), conn
+    conn.close()
 
 
 def test_targets_are_large_clients(data):
@@ -26,20 +28,25 @@ def test_postings_and_idf(built):
     assert index.lookup("missing").empty
 
 
-def test_cache_is_reused(data, built, monkeypatch):
-    index, cache = built
+def test_stored_index_is_reused(data, built, monkeypatch):
+    index, conn = built
     monkeypatch.setattr(index_module, "build_entries", lambda *a, **k: pytest.fail("index was rebuilt"))
-    again = load_or_build(data, ProfileBuilder(data), cache)
+    again = load_or_build(data, ProfileBuilder(data), conn)
     assert len(again.entries) == len(index.entries) and again.built_at == index.built_at
+    assert again.idf.equals(index.idf)
 
 
-def test_cache_is_rebuilt_when_version_changes(data, built, monkeypatch):
-    _, cache = built
-    monkeypatch.setattr(index_module, "INDEX_VERSION", index_module.INDEX_VERSION + 1)
+@pytest.mark.parametrize("change", ["index_version", "data_version"])
+def test_index_is_rebuilt_on_change(data, built, monkeypatch, change):
+    _, conn = built
+    if change == "index_version":
+        monkeypatch.setattr(index_module, "INDEX_VERSION", index_module.INDEX_VERSION + 1)
+    else:
+        monkeypatch.setattr(data, "version", "db:999")
     calls = []
     original = index_module.build_entries
     monkeypatch.setattr(index_module, "build_entries", lambda *a, **k: calls.append(1) or original(*a, **k))
-    load_or_build(data, ProfileBuilder(data), cache)
+    load_or_build(data, ProfileBuilder(data), conn)
     assert calls == [1]
 
 
