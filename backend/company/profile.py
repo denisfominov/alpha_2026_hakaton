@@ -3,8 +3,9 @@ from collections import defaultdict
 import pandas as pd
 
 from backend import factors
-from backend.schemas import (Claim, CompanyProfile, Counterparty, CounterpartyFlow, Feature, GroupInfo,
-                             IndustryPosition, IndustryShare, Provenance, RelatedCompany, Sensitivity, SourceRef)
+from backend.schemas import (Claim, CompanyProfile, Counterparty, CounterpartyFlow, Feature, GroupInfo, GroupMember,
+                             IndustryPosition, IndustryShare, InternalFlow, Provenance, RelatedCompany, Sensitivity,
+                             SourceRef)
 
 TOP_COUNTERPARTIES = 10
 TOP_INDUSTRIES = 5
@@ -12,6 +13,10 @@ INDUSTRY_HYPOTHESIS_SHARE = 0.15
 GROUP_INDUSTRY_SHARE = 0.1
 CONCENTRATION_SHARE = 0.3
 LOW_COVERAGE_SHARE = 0.5
+TOP_MEMBERS = 20
+TOP_INTERNAL_FLOWS = 10
+ROLE_FLOW_SHARE = 0.7
+HOLDING_OKVED = ("64.2", "70.1")
 
 PRODUCTS = {
     "CL_PRODUCT_RKO_MARK": "settlement_account",
@@ -76,6 +81,8 @@ class ProfileBuilder:
         payments = data.payments
         self.outgoing = payments.set_index("PAYER").sort_index()
         self.incoming = payments.set_index("BENEFICIARY").sort_index()
+        self.groups = {}
+        self.roles = {}
 
         self.persons_of = defaultdict(set)
         self.companies_of = defaultdict(set)
@@ -127,8 +134,8 @@ class ProfileBuilder:
                       for name, column in FEATURE_FIELDS.items() if _value(row, column) is not None],
             group=self._group(row),
             positions=self._position_list(uid),
-            incoming=self._flow(uid, self.incoming, "PAYER", "incoming"),
-            outgoing=self._flow(uid, self.outgoing, "BENEFICIARY", "outgoing"),
+            incoming=self._flow([uid], self.incoming, "PAYER", "incoming"),
+            outgoing=self._flow([uid], self.outgoing, "BENEFICIARY", "outgoing"),
             related=self._related(uid, row),
         )
         profile.hypotheses = self._hypotheses(profile)
@@ -140,7 +147,22 @@ class ProfileBuilder:
         group_id = _value(row, "GROUP_ID")
         if group_id is None:
             return None
+        if group_id not in self.groups:
+            self.groups[group_id] = self._build_group(group_id, row)
+        return self.groups[group_id]
+
+    def _build_group(self, group_id, row):
         members = self.companies.iloc[self.group_index[group_id]]
+        uids = members.index.tolist()
+        paying = [uid for uid in uids if uid in self.outgoing.index]
+        internal = self.outgoing.loc[paying]
+        internal = internal[internal["INTRA_GROUP"]]
+        received = internal.groupby("BENEFICIARY")["PAY_AMT"].sum()
+        paid = internal.groupby(level=0)["PAY_AMT"].sum()
+        several = len(uids) > 1
+        for uid, code in members["MAINOKVED_CODE"].items():
+            self.roles[uid] = self._role(None if pd.isna(code) else code,
+                                         float(received.get(uid, 0)), float(paid.get(uid, 0)))
         return GroupInfo(
             group_id=group_id,
             size=len(members),
@@ -149,7 +171,49 @@ class ProfileBuilder:
             clients=int(members["IS_CLIENT"].sum()),
             industries=self._industry_shares(members["MAINOKVED_CODE"].str[:2], members["REVENUE_COMPANY"]),
             regions=members["REGION"].dropna().value_counts().index[:TOP_INDUSTRIES].tolist(),
+            members=self._members(members, _value(row, "GROUP_REVENUE"), received, paid) if several else [],
+            internal_amount=float(internal["PAY_AMT"].sum()),
+            internal_flows=[InternalFlow(payer=payer, beneficiary=r["BENEFICIARY"], amount=float(r["PAY_AMT"]),
+                                         count=int(r["PAY_CNT"]))
+                            for payer, r in internal.nlargest(TOP_INTERNAL_FLOWS, "PAY_AMT").iterrows()],
+            incoming=self._flow(uids, self.incoming, "PAYER", "incoming") if several else None,
+            outgoing=self._flow(uids, self.outgoing, "BENEFICIARY", "outgoing") if several else None,
         )
+
+    def _members(self, members, group_revenue, received, paid):
+        result = []
+        for uid, member in members.sort_values("REVENUE_COMPANY", ascending=False).head(TOP_MEMBERS).iterrows():
+            got, gave = float(received.get(uid, 0)), float(paid.get(uid, 0))
+            revenue = _value(member, "REVENUE_COMPANY")
+            role, basis = self.roles[uid]
+            result.append(GroupMember(
+                uid=uid,
+                okved_code=_value(member, "MAINOKVED_CODE"),
+                okved_name=_value(member, "MAINOKVED_NAME"),
+                region=_value(member, "REGION"),
+                revenue=revenue,
+                revenue_share=round(revenue / group_revenue, 4) if revenue and group_revenue else None,
+                is_client=bool(member["IS_CLIENT"]),
+                role=role,
+                role_basis=basis,
+                internal_received=got,
+                internal_paid=gave,
+            ))
+        return result
+
+    def _role(self, okved, received, paid):
+        if okved and okved.startswith(HOLDING_OKVED):
+            return "holding_or_head_office", f"main activity {okved} is holding or head office management"
+        total = received + paid
+        if total and received >= ROLE_FLOW_SHARE * total:
+            return "internal_supplier", f"{received / total:.0%} of its intra-group flow is received from members"
+        if total and paid >= ROLE_FLOW_SHARE * total:
+            return "internal_buyer", f"{paid / total:.0%} of its intra-group flow is paid to members"
+        if okved and okved.startswith("68"):
+            return "real_estate_holder", f"main activity {okved} is real estate"
+        if total:
+            return "operating_company", "both pays and receives inside the group"
+        return "operating_company", "no payments inside the group"
 
     def _industry_shares(self, okved2, weights, total=None):
         okved2 = pd.Series(okved2).reset_index(drop=True)
@@ -176,15 +240,17 @@ class ProfileBuilder:
             ))
         return result
 
-    def _flow(self, uid, frame, other, direction):
-        if uid not in frame.index:
+    def _flow(self, uids, frame, other, direction):
+        uids = [uid for uid in uids if uid in frame.index]
+        if not uids:
             return None
-        rows = frame.loc[[uid]]
+        rows = frame.loc[uids]
         intra = float(rows.loc[rows["INTRA_GROUP"], "PAY_AMT"].sum())
         rows = rows[~rows["INTRA_GROUP"]]
         if rows.empty:
             return CounterpartyFlow(direction=direction, total_amount=0, total_count=0, counterparties=0,
                                     intra_group_amount=intra, known_share=0)
+        rows = rows.groupby(other, as_index=False)[["PAY_AMT", "PAY_CNT"]].sum()
         total = float(rows["PAY_AMT"].sum())
         share = rows["PAY_AMT"] / total
         known = rows[other].isin(self.companies.index)
@@ -227,32 +293,44 @@ class ProfileBuilder:
                                          region=_value(info, "REGION")))
         return result
 
+    def _flow_claims(self, flow, ref, subject):
+        if flow is None or flow.total_amount == 0:
+            return []
+        verb, role = {"outgoing": ("go to", "likely suppliers or contractors"),
+                      "incoming": ("come from", "likely customers")}[flow.direction]
+        source = SourceRef(kind="payment_graph", ref=f"{ref}:{flow.direction}")
+        claims = [Claim(
+            text=f"{subject}: {item.share:.0%} of {flow.direction} payments outside the group {verb} companies in "
+                 f"OKVED {item.okved2} ({item.label or 'unknown section'}): {role}",
+            provenance=Provenance.HYPOTHESIS,
+            sources=[source],
+            confidence=round(min(0.9, 0.3 + item.share), 2),
+        ) for item in flow.industries if item.share >= INDUSTRY_HYPOTHESIS_SHARE]
+        if flow.top1_share and flow.top1_share >= CONCENTRATION_SHARE:
+            claims.append(Claim(
+                text=f"{subject}: one counterparty accounts for {flow.top1_share:.0%} of {flow.direction} payments "
+                     f"outside the group: concentration risk",
+                provenance=Provenance.FACT,
+                sources=[source],
+            ))
+        return claims
+
     def _hypotheses(self, profile):
         claims = []
-        roles = {"outgoing": ("go to", "likely suppliers or contractors"),
-                 "incoming": ("come from", "likely customers")}
         for flow in (profile.outgoing, profile.incoming):
-            if flow is None or flow.total_amount == 0:
-                continue
-            verb, role = roles[flow.direction]
-            source = SourceRef(kind="payment_graph", ref=f"{profile.uid}:{flow.direction}")
-            for item in flow.industries:
-                if item.share < INDUSTRY_HYPOTHESIS_SHARE:
-                    continue
-                claims.append(Claim(
-                    text=f"{item.share:.0%} of {flow.direction} payments outside the group {verb} companies in "
-                         f"OKVED {item.okved2} ({item.label or 'unknown section'}): {role}",
-                    provenance=Provenance.HYPOTHESIS,
-                    sources=[source],
-                    confidence=round(min(0.9, 0.3 + item.share), 2),
-                ))
-            if flow.top1_share and flow.top1_share >= CONCENTRATION_SHARE:
-                claims.append(Claim(
-                    text=f"One counterparty accounts for {flow.top1_share:.0%} of {flow.direction} payments "
-                         f"outside the group: concentration risk",
-                    provenance=Provenance.FACT,
-                    sources=[source],
-                ))
+            claims += self._flow_claims(flow, profile.uid, "Company")
+        group = profile.group
+        if group and group.size > 1:
+            for flow in (group.outgoing, group.incoming):
+                claims += self._flow_claims(flow, group.group_id, "Group")
+            role, basis = self.roles[profile.uid]
+            claims.append(Claim(
+                text=f"Role inside the group: {role} ({basis})",
+                provenance=Provenance.HYPOTHESIS,
+                sources=[SourceRef(kind="group", ref=group.group_id),
+                         SourceRef(kind="payment_graph", ref=f"{group.group_id}:internal")],
+                confidence=0.5,
+            ))
         for item in profile.related:
             if not item.same_group:
                 claims.append(Claim(
@@ -312,14 +390,18 @@ class ProfileBuilder:
                     add(factors.industry(item.okved2), 0.4,
                         f"{item.share:.0%} of group revenue is in {item.label or item.okved2}", source)
 
-        for flow in (profile.outgoing, profile.incoming):
+        flows = [(flow, profile.uid, "", 0.2, 0.8) for flow in (profile.outgoing, profile.incoming)]
+        if profile.group:
+            flows += [(flow, profile.group.group_id, "group ", 0.1, 0.6)
+                      for flow in (profile.group.outgoing, profile.group.incoming)]
+        for flow, ref, scope, base, cap in flows:
             if flow is None:
                 continue
-            source = SourceRef(kind="payment_graph", ref=f"{profile.uid}:{flow.direction}")
+            source = SourceRef(kind="payment_graph", ref=f"{ref}:{flow.direction}")
             for item in flow.industries:
                 if item.share >= INDUSTRY_HYPOTHESIS_SHARE and item.okved2 != profile.okved2:
-                    add(factors.industry(item.okved2), min(0.8, 0.2 + item.share),
-                        f"{item.share:.0%} of {flow.direction} payments involve {item.label or item.okved2}",
+                    add(factors.industry(item.okved2), min(cap, base + item.share),
+                        f"{item.share:.0%} of {scope}{flow.direction} payments involve {item.label or item.okved2}",
                         source, Provenance.HYPOTHESIS)
 
         return sorted(merged.values(), key=lambda s: -s.weight)
