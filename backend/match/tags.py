@@ -1,13 +1,11 @@
-import json
 import re
 from functools import lru_cache
-from pathlib import Path
 
 import pymorphy3
 
-VOCABULARY_FILE = Path(__file__).resolve().parent / "vocabulary.json"
+from ..vocabulary import SECTIONS, load
+
 WORD = re.compile(r"[a-z\u0430-\u044f\u04510-9]+(?:-[a-z\u0430-\u044f\u04510-9]+)*")
-SECTIONS = ("industries", "topics", "countries", "regions")
 
 
 @lru_cache(maxsize=1)
@@ -30,7 +28,7 @@ def _phrases(words):
 
 @lru_cache(maxsize=1)
 def vocabulary():
-    raw = json.loads(VOCABULARY_FILE.read_text(encoding="utf-8"))
+    raw = load()
     index = {}
     for section in SECTIONS:
         for key, entry in raw[section].items():
