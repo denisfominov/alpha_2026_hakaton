@@ -4,9 +4,9 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from clean import clean_all
-from dedup import group_duplicates
-from fetch import fetch_all
+from .clean import clean_all
+from .dedup import group_duplicates
+from .fetch import fetch_all
 
 DB_PATH = Path(os.getenv("NEWS_DB_PATH") or Path(__file__).resolve().parents[2] / "news.db")
 REGROUP_DAYS = 7

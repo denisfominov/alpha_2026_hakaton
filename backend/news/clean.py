@@ -49,7 +49,7 @@ def clean_all(items):
 
 
 if __name__ == "__main__":
-    from fetch import fetch_all
+    from .fetch import fetch_all
 
     raw, _ = fetch_all()
     items, report = clean_all(raw)

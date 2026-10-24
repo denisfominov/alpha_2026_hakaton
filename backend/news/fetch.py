@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import feedparser
 import httpx
 
-from sources import SOURCES
+from .sources import SOURCES
 
 TIMEOUT_SECONDS = 8
 RETRIES = 1
