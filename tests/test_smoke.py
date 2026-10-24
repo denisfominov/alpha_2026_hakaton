@@ -1,0 +1,24 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.company.load import data_dir
+from backend.main import app
+
+pytestmark = pytest.mark.skipif(data_dir() is None, reason="case CSV files not found in data/")
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def test_health(client):
+    body = client.get("/api/health").json()
+    assert body["status"] == "ok" and body["companies"] > 0
+
+
+def test_company(client):
+    uid = client.app.state.data.companies.index[0]
+    assert client.get(f"/api/companies/{uid}").json()["SYNTHETIC_U"] == uid
+    assert client.get("/api/companies/U_nope").status_code == 404
