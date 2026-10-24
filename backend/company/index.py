@@ -53,37 +53,33 @@ def build_entries(builder, uids, progress_every=2000):
         rows += [(uid, profile.group_id, s.factor, s.weight, s.scope, s.provenance.value)
                  for s in profile.sensitivities]
         if i % progress_every == 0:
-            log.info("index: %d of %d companies in %.0fs", i, len(uids), time.monotonic() - started)
+            log.info("%d of %d companies in %.0fs", i, len(uids), time.monotonic() - started)
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
 def _fingerprint(data):
-    settings = get_settings()
-    files = [settings.companies_file, settings.links_file, settings.payments_file]
-    stats = {name: [(data.folder / name).stat().st_size, int((data.folder / name).stat().st_mtime)]
-             for name in files if (data.folder / name).exists()}
-    return {"version": INDEX_VERSION, "threshold": settings.large_revenue_threshold, "files": stats}
+    return {"version": INDEX_VERSION, "threshold": get_settings().large_revenue_threshold, "data": data.version}
 
 
-def load_or_build(data, builder, cache=None):
-    cache = cache or data.folder / "sensitivity_index.csv"
-    meta_path = cache.with_suffix(".json")
+def load_or_build(data, builder, conn):
     fingerprint = _fingerprint(data)
     uids = targets(data.companies)
-    if cache.exists() and meta_path.exists():
-        meta = json.loads(meta_path.read_text())
+    row = conn.execute("SELECT value FROM meta WHERE key = 'sensitivity_index'").fetchone()
+    if row:
+        meta = json.loads(row[0])
         if meta.get("fingerprint") == fingerprint:
-            entries = pd.read_csv(cache, dtype={"uid": str, "group_id": str, "factor": str})
-            log.info("index: loaded %d entries from %s", len(entries), cache)
+            entries = pd.read_sql_query(f"SELECT {', '.join(COLUMNS)} FROM sensitivity_index", conn)
+            log.info("loaded %d entries from the database", len(entries))
             return SensitivityIndex(entries=entries, companies=len(uids), built_at=meta["built_at"])
-    log.info("index: building for %d companies", len(uids))
+    log.info("building for %d companies", len(uids))
     entries = build_entries(builder, uids)
     built_at = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
-    try:
-        entries.to_csv(cache, index=False)
-        meta_path.write_text(json.dumps({"fingerprint": fingerprint, "built_at": built_at}))
-    except OSError as e:
-        log.warning("index: cache not saved: %s", e)
+    with conn:
+        conn.execute("DELETE FROM sensitivity_index")
+        conn.executemany(f"INSERT INTO sensitivity_index ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
+                         entries.astype(object).where(entries.notna(), None).values.tolist())
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('sensitivity_index', ?)",
+                     (json.dumps({"fingerprint": fingerprint, "built_at": built_at}),))
     return SensitivityIndex(entries=entries, companies=len(uids), built_at=built_at)
 
 

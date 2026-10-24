@@ -1,5 +1,11 @@
+import os
+import tempfile
+from pathlib import Path
+
 import pandas as pd
 import pytest
+
+os.environ.setdefault("COMPANY_DB_PATH", str(Path(tempfile.mkdtemp()) / "companies.db"))
 
 from backend.company.load import load
 
@@ -21,7 +27,7 @@ def company(uid, okved, revenue, group, cl_type="CLIENT", loan="0.0", fts="0.0",
 
 
 @pytest.fixture(scope="module")
-def data(tmp_path_factory):
+def case_folder(tmp_path_factory):
     folder = tmp_path_factory.mktemp("case")
     pd.DataFrame([
         company("U_1", "46.51", "20000000000.0", "G1", loan="1.0", fts="1.0", countries="КИТАЙ, ТУРЦИЯ",
@@ -44,4 +50,9 @@ def data(tmp_path_factory):
         {"SYNTHETIC_F": "F_1", "CITY_NAME": "city", "RC_NAME": "R", "SYNTHETIC_U": "U_1"},
         {"SYNTHETIC_F": "F_1", "CITY_NAME": "city", "RC_NAME": "R", "SYNTHETIC_U": "U_3"},
     ]).to_csv(folder / "df_Fid_Uid_link_hack.csv", sep=";", index=False)
-    return load(folder)
+    return folder
+
+
+@pytest.fixture(scope="module")
+def data(case_folder):
+    return load(case_folder)
