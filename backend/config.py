@@ -1,0 +1,29 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
+
+    company_data_dir: Path = REPO_ROOT / "data"
+    companies_file: str = "df_Uid_data_hack.csv"
+    links_file: str = "df_Fid_Uid_link_hack.csv"
+    payments_file: str = "df_Uid_payment_hack.csv"
+
+    large_revenue_threshold: float = 15e9
+
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model_fast: str = "gemma-4-26b-a4b"
+    llm_model_reasoning: str = "glm-5.3-flash"
+    llm_model_general: str = "qwen3.6-35b-a3b"
+    llm_timeout_s: float = 60.0
+
+
+@lru_cache
+def get_settings():
+    return Settings()
