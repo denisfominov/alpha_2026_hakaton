@@ -12,3 +12,9 @@ __pycache__/
 # Настройки редактора и мусор Mac
 .vscode/
 .DS_Store
+
+.env
+.idea/
+.pytest_cache/
+data/
+*.csv
