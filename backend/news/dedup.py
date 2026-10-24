@@ -91,8 +91,8 @@ def group_duplicates(items, threshold=THRESHOLD):
 
 
 if __name__ == "__main__":
-    from clean import clean_all
-    from fetch import fetch_all
+    from .clean import clean_all
+    from .fetch import fetch_all
 
     items, _ = clean_all(fetch_all()[0])
     groups = group_duplicates(items)
@@ -104,5 +104,3 @@ if __name__ == "__main__":
         for item_id in g["items"]:
             print(f"   {'*' if item_id == g['main']['id'] else ' '} [{by_id[item_id]['source_id']}] {by_id[item_id]['title'][:90]}")
         print()
-
-
