@@ -36,6 +36,7 @@ class Sensitivity(BaseModel):
     factor: str
     weight: float = Field(ge=0, le=1)
     provenance: Provenance = Provenance.FACT
+    scope: str = "company"
     reasons: list[str] = []
     sources: list[SourceRef] = []
 

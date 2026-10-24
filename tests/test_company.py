@@ -12,12 +12,13 @@ COLUMNS = ["SYNTHETIC_U", "ORG_TYPE", "OKFS_NAME", "COMPANY_AGE_YEARS_GRADATION"
            "FTS_COUNTRY_NAME", "FACTORING_MARK", "REVENUE_COMPANY", "GROUP_ID", "CITY", "REGION"]
 
 
-def company(uid, okved, revenue, group, cl_type="CLIENT", loan="0.0", fts="0.0", countries="", staff="16-100"):
+def company(uid, okved, revenue, group, cl_type="CLIENT", loan="0.0", fts="0.0", countries="", staff="16-100",
+            region="region A"):
     row = dict.fromkeys(COLUMNS, "")
     row.update(SYNTHETIC_U=uid, ORG_TYPE="COMM", MAINOKVED_CODE=okved, MAINOKVED_NAME=f"activity {okved}",
                NEGATIVEMARK="0.0", AMOUNT_WORKERS_FNS_GRADATION=staff, CL_TYPE=cl_type,
                CL_PRODUCT_LOA_MARK=loan, FTS_FLAG=fts, FTS_COUNTRY_NAME=countries, REVENUE_COMPANY=revenue,
-               GROUP_ID=group, CITY="city", REGION="region A")
+               GROUP_ID=group, CITY="city", REGION=region)
     return row
 
 
@@ -27,7 +28,7 @@ def data(tmp_path_factory):
     pd.DataFrame([
         company("U_1", "46.51", "20000000000.0", "G1", loan="1.0", fts="1.0", countries="КИТАЙ, ТУРЦИЯ",
                 staff="Более 251"),
-        company("U_2", "41.2", "5000000000.0", "G1"),
+        company("U_2", "41.2", "5000000000.0", "G1", fts="1.0", countries="ИНДИЯ", region="region B"),
         company("U_3", "42.11", "1000000000.0", "G2", cl_type="PROSPECT"),
         company("U_4", "10.11", "1.0", "G3"),
         company("U_4", "10.11", "1.0", "G3"),
@@ -128,3 +129,26 @@ def test_group_flows(profile):
 def test_single_company_group_has_no_group_flows(data):
     group = ProfileBuilder(data).build("U_3").group
     assert group.size == 1 and group.incoming is None and group.members == []
+
+
+def test_group_member_traits_in_sensitivities(data, profile):
+    factors = {s.factor: s for s in profile.sensitivities}
+    india = factors["country:ИНДИЯ"]
+    assert india.scope == "group" and india.weight == 0.48
+    assert [(s.kind, s.ref) for s in india.sources] == [("group_member", "U_2")]
+    assert factors["country:КИТАЙ"].scope == "company" and factors["country:КИТАЙ"].weight == 0.8
+    assert factors["region:region B"].scope == "group" and factors["region:region B"].weight == 0.3
+
+    member = {s.factor: s for s in ProfileBuilder(data).build("U_2").sensitivities}
+    assert member["key_rate"].scope == "company" and member["key_rate"].weight == 0.6
+    assert ("group_member", "U_1") in [(s.kind, s.ref) for s in member["key_rate"].sources]
+    assert member["foreign_trade"].scope == "company" and member["foreign_trade"].weight == 0.9
+
+
+def test_group_traits_exclude_company_itself(profile):
+    group_sources = [s.ref for item in profile.sensitivities for s in item.sources if s.kind == "group_member"]
+    assert group_sources and "U_1" not in group_sources
+
+
+def test_single_company_group_has_no_group_sensitivities(data):
+    assert all(s.scope == "company" for s in ProfileBuilder(data).build("U_3").sensitivities)
