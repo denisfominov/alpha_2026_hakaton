@@ -17,6 +17,9 @@ TOP_MEMBERS = 20
 TOP_INTERNAL_FLOWS = 10
 ROLE_FLOW_SHARE = 0.7
 HOLDING_OKVED = ("64.2", "70.1")
+GROUP_WEIGHT = 0.6
+GROUP_REGION_SHARE = 0.1
+GROUP_MIN_SHARE = 0.3
 
 PRODUCTS = {
     "CL_PRODUCT_RKO_MARK": "settlement_account",
@@ -83,6 +86,7 @@ class ProfileBuilder:
         self.incoming = payments.set_index("BENEFICIARY").sort_index()
         self.groups = {}
         self.roles = {}
+        self.group_traits = {}
 
         self.persons_of = defaultdict(set)
         self.companies_of = defaultdict(set)
@@ -163,6 +167,7 @@ class ProfileBuilder:
         for uid, code in members["MAINOKVED_CODE"].items():
             self.roles[uid] = self._role(None if pd.isna(code) else code,
                                          float(received.get(uid, 0)), float(paid.get(uid, 0)))
+        self.group_traits[group_id] = self._group_traits(members) if several else (None, [])
         return GroupInfo(
             group_id=group_id,
             size=len(members),
@@ -179,6 +184,27 @@ class ProfileBuilder:
             incoming=self._flow(uids, self.incoming, "PAYER", "incoming") if several else None,
             outgoing=self._flow(uids, self.outgoing, "BENEFICIARY", "outgoing") if several else None,
         )
+
+    def _group_traits(self, members):
+        def column(name):
+            return members[name] if name in members else pd.Series(pd.NA, index=members.index, dtype=object)
+
+        traits = []
+        countries = column("FTS_COUNTRY_NAME").map(lambda v: _split_countries(None if pd.isna(v) else v))
+        traders = column("FTS_FLAG").fillna(False).astype(bool) | countries.map(bool)
+        traits += [(factor, weight, "are in customs (FTS) data", traders, 0)
+                   for factor, weight in ((factors.FOREIGN_TRADE, 0.9), (factors.FX, 0.8), (factors.SANCTIONS, 0.4))]
+        for name in sorted({c for found in countries for c in found}):
+            traits.append((factors.country(name), 0.8, f"trade with {name}",
+                           countries.map(lambda found: name in found), 0))
+        for column_name, product in PRODUCTS.items():
+            users = column(column_name).fillna(False).astype(bool)
+            traits += [(factor, weight, f"use {product.replace('_', ' ')}", users, 0)
+                       for factor, weight, _ in PRODUCT_SENSITIVITIES.get(product, [])]
+        for region in column("REGION").dropna().unique():
+            traits.append((factors.region(region), 0.5, f"are registered in {region}", column("REGION") == region,
+                           GROUP_REGION_SHARE))
+        return members["REVENUE_COMPANY"].fillna(0), [trait for trait in traits if trait[3].any()]
 
     def _members(self, members, group_revenue, received, paid):
         result = []
@@ -345,14 +371,17 @@ class ProfileBuilder:
     def _sensitivities(self, profile, row):
         merged = {}
 
-        def add(factor, weight, reason, source, provenance=Provenance.FACT):
+        def add(factor, weight, reason, source, provenance=Provenance.FACT, scope="company"):
             item = merged.get(factor)
             if item is None:
-                item = merged[factor] = Sensitivity(factor=factor, weight=round(weight, 2), provenance=provenance)
+                item = merged[factor] = Sensitivity(factor=factor, weight=round(weight, 2), provenance=provenance,
+                                                    scope=scope)
             elif weight > item.weight:
                 item.weight = round(weight, 2)
             if provenance == Provenance.FACT:
                 item.provenance = Provenance.FACT
+            if scope == "company":
+                item.scope = "company"
             if reason not in item.reasons:
                 item.reasons.append(reason)
             if source not in item.sources:
@@ -388,11 +417,26 @@ class ProfileBuilder:
             for item in profile.group.industries:
                 if item.okved2 != profile.okved2 and item.share >= GROUP_INDUSTRY_SHARE:
                     add(factors.industry(item.okved2), 0.4,
-                        f"{item.share:.0%} of group revenue is in {item.label or item.okved2}", source)
+                        f"{item.share:.0%} of group revenue is in {item.label or item.okved2}", source, scope="group")
+            revenue, traits = self.group_traits[profile.group.group_id]
+            others = revenue.drop(profile.uid) if traits else None
+            for factor, weight, what, mask, min_share in traits:
+                mask = mask.drop(profile.uid)
+                if not mask.any():
+                    continue
+                subset = others[mask]
+                share = subset.sum() / others.sum() if others.sum() else 0
+                if share < min_share:
+                    continue
+                lead = subset.idxmax()
+                add(factor, weight * GROUP_WEIGHT * min(1.0, GROUP_MIN_SHARE + share),
+                    f"{int(mask.sum())} other group member(s) {what} ({share:.0%} of the rest of group revenue), "
+                    f"largest {lead}",
+                    SourceRef(kind="group_member", ref=lead), scope="group")
 
-        flows = [(flow, profile.uid, "", 0.2, 0.8) for flow in (profile.outgoing, profile.incoming)]
+        flows = [(flow, profile.uid, "company", 0.2, 0.8) for flow in (profile.outgoing, profile.incoming)]
         if profile.group:
-            flows += [(flow, profile.group.group_id, "group ", 0.1, 0.6)
+            flows += [(flow, profile.group.group_id, "group", 0.1, 0.6)
                       for flow in (profile.group.outgoing, profile.group.incoming)]
         for flow, ref, scope, base, cap in flows:
             if flow is None:
@@ -401,8 +445,8 @@ class ProfileBuilder:
             for item in flow.industries:
                 if item.share >= INDUSTRY_HYPOTHESIS_SHARE and item.okved2 != profile.okved2:
                     add(factors.industry(item.okved2), min(cap, base + item.share),
-                        f"{item.share:.0%} of {scope}{flow.direction} payments involve {item.label or item.okved2}",
-                        source, Provenance.HYPOTHESIS)
+                        f"{item.share:.0%} of {scope} {flow.direction} payments involve {item.label or item.okved2}",
+                        source, Provenance.HYPOTHESIS, scope)
 
         return sorted(merged.values(), key=lambda s: -s.weight)
 
