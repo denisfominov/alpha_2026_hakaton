@@ -1,5 +1,6 @@
 from collections import defaultdict
 
+import numpy as np
 import pandas as pd
 
 from backend import factors
@@ -167,7 +168,7 @@ class ProfileBuilder:
         for uid, code in members["MAINOKVED_CODE"].items():
             self.roles[uid] = self._role(None if pd.isna(code) else code,
                                          float(received.get(uid, 0)), float(paid.get(uid, 0)))
-        self.group_traits[group_id] = self._group_traits(members) if several else (None, [])
+        self.group_traits[group_id] = self._group_traits(members) if several else (None, None, [])
         return GroupInfo(
             group_id=group_id,
             size=len(members),
@@ -204,7 +205,9 @@ class ProfileBuilder:
         for region in column("REGION").dropna().unique():
             traits.append((factors.region(region), 0.5, f"are registered in {region}", column("REGION") == region,
                            GROUP_REGION_SHARE))
-        return members["REVENUE_COMPANY"].fillna(0), [trait for trait in traits if trait[3].any()]
+        revenue = members["REVENUE_COMPANY"].fillna(0).to_numpy(dtype=float)
+        return members.index, revenue, [(f, w, what, mask.to_numpy(dtype=bool), share)
+                                        for f, w, what, mask, share in traits if mask.any()]
 
     def _members(self, members, group_revenue, received, paid):
         result = []
@@ -418,17 +421,19 @@ class ProfileBuilder:
                 if item.okved2 != profile.okved2 and item.share >= GROUP_INDUSTRY_SHARE:
                     add(factors.industry(item.okved2), 0.4,
                         f"{item.share:.0%} of group revenue is in {item.label or item.okved2}", source, scope="group")
-            revenue, traits = self.group_traits[profile.group.group_id]
-            others = revenue.drop(profile.uid) if traits else None
+            uids, revenue, traits = self.group_traits[profile.group.group_id]
+            if traits:
+                others = np.ones(len(uids), dtype=bool)
+                others[uids.get_loc(profile.uid)] = False
+                total = revenue[others].sum()
             for factor, weight, what, mask, min_share in traits:
-                mask = mask.drop(profile.uid)
+                mask = mask & others
                 if not mask.any():
                     continue
-                subset = others[mask]
-                share = subset.sum() / others.sum() if others.sum() else 0
+                share = revenue[mask].sum() / total if total else 0
                 if share < min_share:
                     continue
-                lead = subset.idxmax()
+                lead = uids[mask][revenue[mask].argmax()]
                 add(factor, weight * GROUP_WEIGHT * min(1.0, GROUP_MIN_SHARE + share),
                     f"{int(mask.sum())} other group member(s) {what} ({share:.0%} of the rest of group revenue), "
                     f"largest {lead}",

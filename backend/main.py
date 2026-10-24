@@ -1,9 +1,11 @@
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 from backend.api.routes import router
+from backend.company.index import load_or_build, reference
 from backend.company.load import load
 from backend.company.profile import ProfileBuilder
 
@@ -14,7 +16,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 async def lifespan(app: FastAPI):
     app.state.data = load()
     app.state.profiles = ProfileBuilder(app.state.data)
+    app.state.reference = reference(app.state.data.companies)
+    app.state.index = None
+    threading.Thread(target=_build_index, args=(app,), name="sensitivity-index", daemon=True).start()
     yield
+
+
+def _build_index(app):
+    try:
+        app.state.index = load_or_build(app.state.data, ProfileBuilder(app.state.data))
+    except Exception:
+        logging.getLogger("index").exception("index: build failed")
 
 
 app = FastAPI(title="Alfa Insights", version="0.1.0", lifespan=lifespan)

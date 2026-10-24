@@ -18,6 +18,28 @@ IT_REGULATION = "it_regulation"
 TOURISM = "tourism"
 HEALTHCARE = "healthcare_regulation"
 
+MACRO = {
+    KEY_RATE: "Bank of Russia key rate and the cost of borrowing",
+    FX: "ruble exchange rate",
+    FOREIGN_TRADE: "import and export conditions, customs, tariffs and duties",
+    SANCTIONS: "sanctions and restrictions on trade, payments and technology",
+    LABOR: "labor market, wages and staff shortages",
+    CONSUMER: "household demand and consumer spending",
+    INFLATION: "inflation and price growth",
+    REAL_ESTATE: "real estate market and mortgage lending",
+    PUBLIC_PROCUREMENT: "government contracts, tenders and budget spending",
+    LOGISTICS: "transport, freight rates and supply chains",
+    ENERGY_TARIFFS: "electricity, gas and utility tariffs",
+    EXPORT: "export demand and export prices",
+    OIL_GAS: "oil and gas prices and production",
+    METALS: "metal prices and the metals market",
+    AGRI: "agricultural commodity prices and harvests",
+    GOLD: "gold price",
+    IT_REGULATION: "IT industry regulation and support measures",
+    TOURISM: "tourism flows",
+    HEALTHCARE: "healthcare regulation and pharmaceutical market",
+}
+
 
 def industry(okved2):
     return f"industry:{okved2}"
@@ -75,3 +97,8 @@ def okved2_section(okved2):
         if code in codes:
             return label, factors
     return None, []
+
+
+def sections():
+    return [{"okved2": [f"{code:02d}" for code in codes], "label": label, "factors": factors}
+            for codes, label, factors in _SECTIONS]

@@ -59,3 +59,30 @@ def company_profile(uid: str, request: Request):
     if uid not in profiles:
         raise HTTPException(404, f"company {uid} not found")
     return profiles.build(uid)
+
+
+@router.get("/reference")
+def reference(request: Request):
+    return request.app.state.reference
+
+
+@router.get("/index")
+def index_status(request: Request):
+    index = request.app.state.index
+    if index is None:
+        return {"ready": False}
+    return {"ready": True, "built_at": index.built_at, "companies": index.companies,
+            "entries": len(index.entries), "factors": index.factor_stats()}
+
+
+@router.get("/index/factors/{factor:path}")
+def index_factor(factor: str, request: Request, limit: int = Query(50, ge=1, le=1000)):
+    index = request.app.state.index
+    if index is None:
+        raise HTTPException(503, "index is still being built")
+    postings = index.lookup(factor)
+    if postings.empty:
+        raise HTTPException(404, f"factor {factor} not found")
+    top = postings.sort_values("weight", ascending=False).head(limit)
+    return {"factor": factor, "companies": int(index.df[factor]), "idf": float(index.idf[factor]),
+            "items": top.astype(object).where(top.notna(), None).to_dict(orient="records")}
