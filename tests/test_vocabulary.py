@@ -1,4 +1,7 @@
+import pytest
+
 from backend import factors
+from backend.company.profile import ProfileBuilder
 from backend.vocabulary import SECTIONS, load
 
 
@@ -18,3 +21,27 @@ def test_company_macro_factors_are_vocabulary_topics():
 
 def test_factor_descriptions_come_from_vocabulary():
     assert factors.MACRO == {key: entry["description"] for key, entry in load()["topics"].items()}
+
+
+@pytest.mark.parametrize("code, industry", [
+    ("46.71", "oil_gas"), ("46.51", "trade"), ("71.12", "construction_realty"), ("71.20", "business_services"),
+    ("14.12", "light_industry"), ("06.10", "oil_gas"), (None, None), ("99.00", None),
+])
+def test_industry_by_longest_okved_prefix(code, industry):
+    assert factors.industry_of(code) == industry
+
+
+def test_industry_factors_are_topics():
+    topics = load()["topics"]
+    for key, entry in load()["industries"].items():
+        assert entry["factors"] and set(entry["factors"]) <= topics.keys(), key
+
+
+def test_common_factors_apply_to_every_company(profile_of_any):
+    names = {s.factor for s in profile_of_any.sensitivities}
+    assert {"taxes", "regulation"} <= names
+
+
+@pytest.fixture
+def profile_of_any(data):
+    return ProfileBuilder(data).build("U_3")

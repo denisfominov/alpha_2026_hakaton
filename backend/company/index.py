@@ -9,7 +9,7 @@ import pandas as pd
 from backend import factors
 from backend.config import get_settings
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 COLUMNS = ["uid", "group_id", "factor", "weight", "scope", "provenance"]
 
 log = logging.getLogger("index")
@@ -91,6 +91,6 @@ def reference(companies):
         "regions": [{"name": name, "companies": int(n)} for name, n in companies["REGION"].value_counts().items()],
         "countries": [{"name": name, "companies": int(n)} for name, n in countries[countries != ""].value_counts().items()],
         "okved": [{"code": code, "name": name, "companies": int(n)} for (code, name), n in okved.items()],
-        "okved2_sections": factors.sections(),
+        "industries": factors.industries(),
         "macro_factors": [{"factor": factor, "description": text} for factor, text in factors.MACRO.items()],
     }

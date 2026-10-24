@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from backend import vocabulary
 
 KEY_RATE = "key_rate"
@@ -19,12 +21,14 @@ GOLD = "commodities:gold"
 IT_REGULATION = "it_regulation"
 TOURISM = "tourism"
 HEALTHCARE = "healthcare_regulation"
+TAXES = "taxes"
+REGULATION = "regulation"
 
 MACRO = {key: entry["description"] for key, entry in vocabulary.load()["topics"].items()}
 
 
-def industry(okved2):
-    return f"industry:{okved2}"
+def industry(key):
+    return f"industry:{key}"
 
 
 def region(name):
@@ -35,52 +39,23 @@ def country(name):
     return f"country:{name}"
 
 
-_SECTIONS = [
-    (range(1, 4), "Agriculture, forestry and fishing", [AGRI, EXPORT]),
-    (range(5, 7), "Mining of coal, oil and gas", [OIL_GAS, EXPORT, SANCTIONS, FX]),
-    (range(7, 10), "Mining of metal ores and other minerals", [METALS, EXPORT, SANCTIONS, FX]),
-    (range(10, 13), "Food, beverages and tobacco production", [AGRI, CONSUMER, INFLATION]),
-    (range(13, 16), "Textiles, apparel and leather", [CONSUMER, FOREIGN_TRADE, FX]),
-    (range(16, 19), "Wood, paper and printing", [EXPORT, LOGISTICS]),
-    (range(19, 20), "Coke and refined petroleum products", [OIL_GAS, EXPORT, SANCTIONS]),
-    (range(20, 23), "Chemicals, pharmaceuticals, rubber and plastics", [OIL_GAS, FOREIGN_TRADE, FX]),
-    (range(23, 24), "Other non-metallic mineral products", [REAL_ESTATE, ENERGY_TARIFFS]),
-    (range(24, 26), "Metallurgy and fabricated metal products", [METALS, EXPORT, ENERGY_TARIFFS, SANCTIONS]),
-    (range(26, 29), "Electronics, electrical equipment and machinery", [FOREIGN_TRADE, FX, SANCTIONS, PUBLIC_PROCUREMENT]),
-    (range(29, 31), "Motor vehicles and other transport equipment", [FOREIGN_TRADE, FX, KEY_RATE, CONSUMER]),
-    (range(31, 34), "Furniture, other manufacturing and repair", [CONSUMER, FOREIGN_TRADE]),
-    (range(35, 36), "Electricity, gas and steam supply", [ENERGY_TARIFFS, OIL_GAS]),
-    (range(36, 40), "Water supply, sewerage and waste management", [ENERGY_TARIFFS, PUBLIC_PROCUREMENT]),
-    (range(41, 44), "Construction", [KEY_RATE, REAL_ESTATE, PUBLIC_PROCUREMENT, METALS]),
-    (range(45, 46), "Motor vehicle trade and repair", [CONSUMER, KEY_RATE, FX, FOREIGN_TRADE]),
-    (range(46, 47), "Wholesale trade", [FX, FOREIGN_TRADE, LOGISTICS, INFLATION]),
-    (range(47, 48), "Retail trade", [CONSUMER, INFLATION, FX]),
-    (range(49, 54), "Transportation and storage", [LOGISTICS, OIL_GAS, FOREIGN_TRADE]),
-    (range(55, 57), "Accommodation and food service", [CONSUMER, TOURISM, INFLATION]),
-    (range(58, 64), "Information and communication", [IT_REGULATION, FX, SANCTIONS]),
-    (range(64, 67), "Financial and insurance activities", [KEY_RATE, FX, GOLD]),
-    (range(68, 69), "Real estate activities", [KEY_RATE, REAL_ESTATE]),
-    (range(69, 76), "Professional, scientific and technical activities", [PUBLIC_PROCUREMENT, LABOR]),
-    (range(77, 83), "Administrative and support services", [CONSUMER, LABOR, TOURISM]),
-    (range(84, 85), "Public administration", [PUBLIC_PROCUREMENT]),
-    (range(85, 86), "Education", [PUBLIC_PROCUREMENT, LABOR]),
-    (range(86, 89), "Health and social work", [HEALTHCARE, PUBLIC_PROCUREMENT, FOREIGN_TRADE]),
-    (range(90, 94), "Arts, sports and recreation", [CONSUMER, TOURISM]),
-    (range(94, 97), "Other services", [CONSUMER]),
-]
+@lru_cache(maxsize=None)
+def industry_of(okved_code):
+    if not okved_code:
+        return None
+    matches = [(len(prefix), key) for key, entry in vocabulary.load()["industries"].items()
+               for prefix in entry["okved"] if okved_code.startswith(prefix)]
+    return max(matches)[1] if matches else None
 
 
-def okved2_section(okved2):
-    try:
-        code = int(okved2)
-    except (TypeError, ValueError):
-        return None, []
-    for codes, label, factors in _SECTIONS:
-        if code in codes:
-            return label, factors
-    return None, []
+def industry_label(key):
+    return vocabulary.load()["industries"][key]["name"] if key else None
 
 
-def sections():
-    return [{"okved2": [f"{code:02d}" for code in codes], "label": label, "factors": factors}
-            for codes, label, factors in _SECTIONS]
+def industry_factors(key):
+    return vocabulary.load()["industries"][key]["factors"] if key else []
+
+
+def industries():
+    return [{"industry": key, "name": entry["name"], "okved": entry["okved"], "factors": entry["factors"]}
+            for key, entry in vocabulary.load()["industries"].items()]
