@@ -33,7 +33,7 @@ def case_folder(tmp_path_factory):
         company("U_1", "46.51", "20000000000.0", "G1", loan="1.0", fts="1.0", countries="КИТАЙ, ТУРЦИЯ",
                 staff="Более 251"),
         company("U_2", "41.2", "5000000000.0", "G1", fts="1.0", countries="ИНДИЯ", region="region B"),
-        company("U_3", "42.11", "1000000000.0", "G2", cl_type="PROSPECT"),
+        company("U_3", "49.41", "1000000000.0", "G2", cl_type="PROSPECT"),
         company("U_4", "10.11", "1.0", "G3"),
         company("U_4", "10.11", "1.0", "G3"),
         company("U_5", "68.20", "1000.0", "G4"),
