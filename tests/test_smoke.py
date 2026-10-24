@@ -31,3 +31,9 @@ def test_large_clients_and_profile(client):
     profile = client.get(f"/api/companies/{uid}/profile").json()
     assert profile["uid"] == uid and profile["is_large"] and profile["sensitivities"]
     assert client.get("/api/companies/U_nope/profile").status_code == 404
+
+
+def test_reference_and_index_status(client):
+    ref = client.get("/api/reference").json()
+    assert ref["regions"] and ref["okved"] and ref["macro_factors"]
+    assert "ready" in client.get("/api/index").json()
