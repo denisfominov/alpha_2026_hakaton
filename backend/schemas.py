@@ -25,18 +25,130 @@ class Feature(BaseModel):
     confidence: float = 1.0
 
 
-class CompanyProfile(BaseModel):
+class Claim(BaseModel):
+    text: str
+    provenance: Provenance
+    sources: list[SourceRef] = []
+    confidence: float | None = None
+
+
+class Sensitivity(BaseModel):
+    factor: str
+    weight: float = Field(ge=0, le=1)
+    provenance: Provenance = Provenance.FACT
+    scope: str = "company"
+    reasons: list[str] = []
+    sources: list[SourceRef] = []
+
+
+class IndustryShare(BaseModel):
+    okved2: str
+    label: str | None = None
+    share: float
+
+
+class IndustryPosition(BaseModel):
+    scope: str
+    key: str
+    rank: int | None = None
+    peers: int
+    revenue_share_in_sample: float | None = None
+
+
+class Counterparty(BaseModel):
     uid: str
-    group_id: str | None = None
+    amount: float
+    count: int
+    share: float
+    known: bool
+    okved_code: str | None = None
+    okved_name: str | None = None
+    region: str | None = None
+
+
+class CounterpartyFlow(BaseModel):
+    direction: str
+    total_amount: float
+    total_count: int
+    counterparties: int
+    intra_group_amount: float = 0
+    known_share: float
+    top1_share: float | None = None
+    hhi: float | None = None
+    top: list[Counterparty] = []
+    industries: list[IndustryShare] = []
+
+
+class GroupMember(BaseModel):
+    uid: str
     okved_code: str | None = None
     okved_name: str | None = None
     region: str | None = None
     revenue: float | None = None
+    revenue_share: float | None = None
+    is_client: bool = False
+    role: str
+    role_basis: str
+    internal_received: float = 0
+    internal_paid: float = 0
+
+
+class InternalFlow(BaseModel):
+    payer: str
+    beneficiary: str
+    amount: float
+    count: int
+
+
+class GroupInfo(BaseModel):
+    group_id: str
+    size: int
+    revenue: float | None = None
+    is_large: bool = False
+    clients: int = 0
+    industries: list[IndustryShare] = []
+    regions: list[str] = []
+    members: list[GroupMember] = []
+    internal_amount: float = 0
+    internal_flows: list[InternalFlow] = []
+    incoming: CounterpartyFlow | None = None
+    outgoing: CounterpartyFlow | None = None
+
+
+class RelatedCompany(BaseModel):
+    uid: str
+    via: str
+    shared_persons: int = 0
+    same_group: bool = False
+    okved_code: str | None = None
+    region: str | None = None
+
+
+class CompanyProfile(BaseModel):
+    uid: str
+    group_id: str | None = None
+    client_type: str | None = None
+    is_client: bool = False
+    okved_code: str | None = None
+    okved_name: str | None = None
+    okved2: str | None = None
+    okved2_label: str | None = None
+    region: str | None = None
+    city: str | None = None
+    revenue: float | None = None
     group_revenue: float | None = None
     is_large: bool = False
     products: list[str] = []
+    trade_countries: list[str] = []
     features: list[Feature] = []
-    sensitivities: list[Feature] = []
+    group: GroupInfo | None = None
+    positions: list[IndustryPosition] = []
+    incoming: CounterpartyFlow | None = None
+    outgoing: CounterpartyFlow | None = None
+    related: list[RelatedCompany] = []
+    hypotheses: list[Claim] = []
+    sensitivities: list[Sensitivity] = []
+    data_gaps: list[str] = []
 
 
 class NewsItem(BaseModel):
@@ -53,13 +165,6 @@ class NewsItem(BaseModel):
     countries: list[str] = []
     factors: list[str] = []
     key_facts: list[str] = []
-
-
-class Claim(BaseModel):
-    text: str
-    provenance: Provenance
-    sources: list[SourceRef] = []
-    confidence: float | None = None
 
 
 class Impact(str, Enum):

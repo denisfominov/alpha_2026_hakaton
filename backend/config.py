@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     companies_file: str = "df_Uid_data_hack.csv"
     links_file: str = "df_Fid_Uid_link_hack.csv"
     payments_file: str = "df_Uid_payment_hack.csv"
+    company_db_path: Path = REPO_ROOT / "companies.db"
 
     large_revenue_threshold: float = 15e9
 
