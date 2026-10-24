@@ -39,6 +39,7 @@ def data(tmp_path_factory):
         {"BENEFICIARY": "U_1", "PAYER": "U_3", "PAY_AMT": 100.0, "PAY_CNT": 3},
         {"BENEFICIARY": "U_1", "PAYER": "U_X", "PAY_AMT": 50.0, "PAY_CNT": 1},
         {"BENEFICIARY": "U_3", "PAYER": "U_1", "PAY_AMT": 30.0, "PAY_CNT": 1},
+        {"BENEFICIARY": "U_2", "PAYER": "U_3", "PAY_AMT": 200.0, "PAY_CNT": 2},
     ]).to_csv(folder / "df_Uid_payment_hack.csv", sep=";", index=False)
     pd.DataFrame([
         {"SYNTHETIC_F": "F_1", "CITY_NAME": "city", "RC_NAME": "R", "SYNTHETIC_U": "U_1"},
@@ -103,3 +104,27 @@ def test_profile_hypotheses_and_links(profile):
     assert any(c.provenance == Provenance.HYPOTHESIS and "OKVED 42" in c.text for c in profile.hypotheses)
     assert [r.uid for r in profile.related] == ["U_3"]
     assert not profile.related[0].same_group
+
+
+def test_group_members_and_roles(profile):
+    members = {m.uid: m for m in profile.group.members}
+    assert members["U_1"].role == "internal_buyer" and members["U_1"].internal_paid == 500
+    assert members["U_2"].role == "internal_supplier" and members["U_2"].internal_received == 500
+    assert members["U_1"].revenue_share == 0.8
+    assert profile.group.internal_amount == 500
+    assert [(f.payer, f.beneficiary) for f in profile.group.internal_flows] == [("U_1", "U_2")]
+    assert any(c.text.startswith("Role inside the group: internal_buyer") for c in profile.hypotheses)
+
+
+def test_group_flows(profile):
+    incoming = profile.group.incoming
+    assert incoming.counterparties == 2
+    assert incoming.top[0].uid == "U_3" and incoming.top[0].amount == 300
+    assert incoming.total_amount == 350
+    assert profile.group.outgoing.intra_group_amount == 500
+    assert any(c.text.startswith("Group:") for c in profile.hypotheses)
+
+
+def test_single_company_group_has_no_group_flows(data):
+    group = ProfileBuilder(data).build("U_3").group
+    assert group.size == 1 and group.incoming is None and group.members == []

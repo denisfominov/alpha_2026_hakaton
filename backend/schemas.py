@@ -54,16 +54,6 @@ class IndustryPosition(BaseModel):
     revenue_share_in_sample: float | None = None
 
 
-class GroupInfo(BaseModel):
-    group_id: str
-    size: int
-    revenue: float | None = None
-    is_large: bool = False
-    clients: int = 0
-    industries: list[IndustryShare] = []
-    regions: list[str] = []
-
-
 class Counterparty(BaseModel):
     uid: str
     amount: float
@@ -86,6 +76,42 @@ class CounterpartyFlow(BaseModel):
     hhi: float | None = None
     top: list[Counterparty] = []
     industries: list[IndustryShare] = []
+
+
+class GroupMember(BaseModel):
+    uid: str
+    okved_code: str | None = None
+    okved_name: str | None = None
+    region: str | None = None
+    revenue: float | None = None
+    revenue_share: float | None = None
+    is_client: bool = False
+    role: str
+    role_basis: str
+    internal_received: float = 0
+    internal_paid: float = 0
+
+
+class InternalFlow(BaseModel):
+    payer: str
+    beneficiary: str
+    amount: float
+    count: int
+
+
+class GroupInfo(BaseModel):
+    group_id: str
+    size: int
+    revenue: float | None = None
+    is_large: bool = False
+    clients: int = 0
+    industries: list[IndustryShare] = []
+    regions: list[str] = []
+    members: list[GroupMember] = []
+    internal_amount: float = 0
+    internal_flows: list[InternalFlow] = []
+    incoming: CounterpartyFlow | None = None
+    outgoing: CounterpartyFlow | None = None
 
 
 class RelatedCompany(BaseModel):
