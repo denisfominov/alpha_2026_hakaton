@@ -20,5 +20,5 @@ def test_health(client):
 
 def test_company(client):
     uid = client.app.state.data.companies.index[0]
-    assert client.get(f"/api/companies/{uid}").json()["SYNTHETIC_U"] == uid
+    assert client.get(f"/api/companies/{uid}").json()["id"] == uid
     assert client.get("/api/companies/U_nope").status_code == 404
