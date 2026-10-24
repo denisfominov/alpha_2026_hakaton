@@ -3,7 +3,7 @@ import threading
 import traceback
 from datetime import datetime, timedelta, timezone
 
-import store
+from . import store
 
 INTERVAL_MINUTES = 30
 
