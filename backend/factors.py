@@ -1,3 +1,5 @@
+from backend import vocabulary
+
 KEY_RATE = "key_rate"
 FX = "fx"
 FOREIGN_TRADE = "foreign_trade"
@@ -18,27 +20,7 @@ IT_REGULATION = "it_regulation"
 TOURISM = "tourism"
 HEALTHCARE = "healthcare_regulation"
 
-MACRO = {
-    KEY_RATE: "Bank of Russia key rate and the cost of borrowing",
-    FX: "ruble exchange rate",
-    FOREIGN_TRADE: "import and export conditions, customs, tariffs and duties",
-    SANCTIONS: "sanctions and restrictions on trade, payments and technology",
-    LABOR: "labor market, wages and staff shortages",
-    CONSUMER: "household demand and consumer spending",
-    INFLATION: "inflation and price growth",
-    REAL_ESTATE: "real estate market and mortgage lending",
-    PUBLIC_PROCUREMENT: "government contracts, tenders and budget spending",
-    LOGISTICS: "transport, freight rates and supply chains",
-    ENERGY_TARIFFS: "electricity, gas and utility tariffs",
-    EXPORT: "export demand and export prices",
-    OIL_GAS: "oil and gas prices and production",
-    METALS: "metal prices and the metals market",
-    AGRI: "agricultural commodity prices and harvests",
-    GOLD: "gold price",
-    IT_REGULATION: "IT industry regulation and support measures",
-    TOURISM: "tourism flows",
-    HEALTHCARE: "healthcare regulation and pharmaceutical market",
-}
+MACRO = {key: entry["description"] for key, entry in vocabulary.load()["topics"].items()}
 
 
 def industry(okved2):
