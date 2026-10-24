@@ -1,7 +1,7 @@
 import pytest
 
 from backend.company.load import data_dir, load
-from backend.match.tags import tag_text, vocabulary
+from backend.match.tags import tag_text, to_factors, vocabulary
 
 
 def keys(tags, section):
@@ -23,7 +23,7 @@ def test_word_forms_and_phrases():
 
 def test_ambiguous_words_do_not_fire():
     tags = tag_text("В связи с переносом заседания Владимир Путин провёл совещание; цена составила 100 рублей")
-    assert not tags["industries"] and not tags["regions"] and "currency" not in tags["topics"]
+    assert not tags["industries"] and not tags["regions"] and "fx" not in tags["topics"]
 
 
 def test_vocabulary_words_are_not_empty():
@@ -37,3 +37,10 @@ def test_every_case_region_is_in_vocabulary():
         pytest.skip("case CSVs are not in the repo root")
     raw, _ = vocabulary()
     assert set(load().companies["REGION"].dropna()) <= set(raw["regions"])
+
+
+def test_tags_use_shared_factor_names():
+    factors = to_factors(tag_text("Семейная ипотека в Татарстане подорожает; рубль укрепился к юаню; пошлины Китая"))
+    assert {"real_estate", "fx", "foreign_trade", "region:Республика Татарстан", "country:КИТАЙ",
+            "industry:construction_realty"} <= factors.keys()
+    assert factors["fx"] == ["рубль укрепился"]
