@@ -315,5 +315,10 @@ class InsightCard(BaseModel):
     sections: dict[str, list[ClaimView]] = {}
     provenance_counts: dict[str, int] = {}
     has_bank_view: bool = False
+    matched_factors: list[str] = []
+    sections_order: list[str] = []
+    role: str | None = None
+    role_score: float | None = None
+    role_focus: list[str] = []
     trace_id: str | None = None
 

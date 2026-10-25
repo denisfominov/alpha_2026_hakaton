@@ -164,6 +164,12 @@ def get_trace(conn, trace_id):
     return {**dict(row), "steps": steps, "llm_calls": calls}
 
 
+def trace_output(conn, trace_id, name):
+    row = conn.execute("SELECT output FROM trace_steps WHERE trace_id = ? AND name = ? ORDER BY seq LIMIT 1",
+                       (trace_id, name)).fetchone()
+    return None if row is None else _load(row["output"])
+
+
 def save_insight(conn, insight, score=None, status="ready"):
     with conn:
         row = conn.execute("SELECT id FROM insights WHERE company_uid = ? AND news_id = ?",

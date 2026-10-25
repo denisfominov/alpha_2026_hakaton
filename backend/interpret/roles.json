@@ -1,0 +1,22 @@
+{
+ "owner": {
+  "sections": ["why_it_matters", "risks", "opportunities", "actions", "bank_view", "what_happened"],
+  "factors": {"industry:*": 0.4, "sanctions": 0.4, "regulation": 0.3, "consumer_demand": 0.3, "real_estate": 0.2, "public_procurement": 0.2}
+ },
+ "ceo": {
+  "sections": ["why_it_matters", "risks", "opportunities", "actions", "what_happened", "bank_view"],
+  "factors": {"industry:*": 0.5, "logistics": 0.4, "labor_market": 0.4, "consumer_demand": 0.4, "foreign_trade": 0.3, "public_procurement": 0.3, "energy_tariffs": 0.2}
+ },
+ "cfo": {
+  "sections": ["why_it_matters", "risks", "actions", "bank_view", "opportunities", "what_happened"],
+  "factors": {"key_rate": 0.6, "inflation": 0.4, "fx": 0.4, "taxes": 0.4, "commodities:oil_gas": 0.2, "commodities:metals": 0.2, "commodities:agri": 0.2}
+ },
+ "treasurer": {
+  "sections": ["bank_view", "risks", "actions", "why_it_matters", "opportunities", "what_happened"],
+  "factors": {"key_rate": 0.7, "fx": 0.6, "sanctions": 0.4, "commodities:gold": 0.3, "inflation": 0.2}
+ },
+ "accountant": {
+  "sections": ["what_happened", "why_it_matters", "actions", "risks", "opportunities", "bank_view"],
+  "factors": {"taxes": 0.7, "regulation": 0.5, "foreign_trade": 0.3, "labor_market": 0.2}
+ }
+}

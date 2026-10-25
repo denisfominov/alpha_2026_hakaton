@@ -2,7 +2,10 @@ from collections import Counter, defaultdict
 
 from backend.analysis import storage
 from backend.analysis.check import SECTIONS
+from backend.interpret.roles import apply_role, rank
 from backend.schemas import ClaimView, InsightCard, NewsLink, SourceView
+
+ROLE_RANK_WINDOW = 200
 
 
 def news_links(news_conn, news_ids):
@@ -31,7 +34,12 @@ def _source(ref, links, news_id):
     return SourceView(kind=ref["kind"], ref=ref["ref"], title=title, url=url, quote=ref.get("quote"))
 
 
-def build_card(row, links, analysis=None):
+def _matched_factors(conn, trace_id):
+    match = storage.trace_output(conn, trace_id, "match") if trace_id else None
+    return [f["factor"] for f in (match or {}).get("factors", [])]
+
+
+def build_card(row, links, analysis=None, matched_factors=()):
     insight = row["insight"]
     news_id = row["news_id"]
     news = links.get(news_id, [])
@@ -48,7 +56,8 @@ def build_card(row, links, analysis=None):
         title=news[0].title if news else (analysis or {}).get("summary") or news_id,
         headline=headline, published_at=news[0].published_at if news else None, news=news,
         event_summary=(analysis or {}).get("summary"), sections=sections, provenance_counts=dict(counts),
-        has_bank_view=bool(sections["bank_view"]), trace_id=row["trace_id"])
+        has_bank_view=bool(sections["bank_view"]), matched_factors=list(matched_factors),
+        sections_order=list(sections), trace_id=row["trace_id"])
 
 
 def _analysis(conn, news_id):
@@ -56,14 +65,21 @@ def _analysis(conn, news_id):
     return row["analysis"] if row else None
 
 
-def company_cards(conn, news_conn, company_uid, limit=20, offset=0, status="ready"):
-    rows = storage.company_feed(conn, company_uid, limit=limit, offset=offset, status=status)
+def _card(conn, row, links):
+    return build_card(row, links, _analysis(conn, row["news_id"]), _matched_factors(conn, row["trace_id"]))
+
+
+def company_cards(conn, news_conn, company_uid, limit=20, offset=0, status="ready", role=None):
+    window = (0, ROLE_RANK_WINDOW) if role else (offset, limit)
+    rows = storage.company_feed(conn, company_uid, limit=window[1], offset=window[0], status=status)
     links = news_links(news_conn, [row["news_id"] for row in rows])
-    return [build_card(row, links, _analysis(conn, row["news_id"])) for row in rows]
+    result = [_card(conn, row, links) for row in rows]
+    return rank(result, role)[offset:offset + limit] if role else result
 
 
-def insight_card(conn, news_conn, insight_id):
+def insight_card(conn, news_conn, insight_id, role=None):
     row = storage.get_insight(conn, insight_id)
     if row is None:
         return None
-    return build_card(row, news_links(news_conn, [row["news_id"]]), _analysis(conn, row["news_id"]))
+    card = _card(conn, row, news_links(news_conn, [row["news_id"]]))
+    return apply_role(card, role) if role else card
