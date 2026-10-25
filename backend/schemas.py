@@ -237,6 +237,29 @@ class Impact(str, Enum):
     HIGH = "high"
 
 
+class ToolCall(BaseModel):
+    name: str
+    args: dict = {}
+    why: str | None = None
+
+
+class AgentPlan(BaseModel):
+    goal: str
+    tool_calls: list[ToolCall] = []
+
+
+class InsightDraft(BaseModel):
+    relevance: float = Field(ge=0, le=1)
+    impact: Impact
+    impact_reason: str
+    what_happened: list[Claim]
+    why_it_matters: list[Claim]
+    risks: list[Claim] = []
+    opportunities: list[Claim] = []
+    actions: list[Claim] = []
+    bank_view: list[Claim] = []
+
+
 class Insight(BaseModel):
     company_uid: str
     news_ids: list[str]
@@ -248,4 +271,5 @@ class Insight(BaseModel):
     opportunities: list[Claim] = []
     actions: list[Claim] = []
     bank_view: list[Claim] = []
+    impact_reason: str | None = None
     trace_id: str | None = None

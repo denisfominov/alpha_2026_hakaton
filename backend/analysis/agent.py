@@ -1,0 +1,149 @@
+import argparse
+import json
+import logging
+from contextlib import closing
+
+from backend.analysis import storage, tools
+from backend.analysis.bank import get_source
+from backend.analysis.event import analyze_event
+from backend.analysis.match import Matcher
+from backend.llm import prompts
+from backend.llm.client import LLM, LLMError
+from backend.schemas import AgentPlan, Insight, InsightDraft
+
+PLAN_ROLE = "general"
+WRITE_ROLE = "reasoning"
+MAX_TOOL_CALLS = 6
+MIN_BUSINESS_RELEVANCE = 0.3
+MAX_TEXT_CHARS = 4000
+WRITE_MAX_TOKENS = 4000
+
+log = logging.getLogger("agent")
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, default=str, indent=1)
+
+
+def _matched(match):
+    return _json([{"factor": f.factor, "contribution": f.contribution, "company_weight": f.company_weight,
+                   "scope": f.scope, "provenance": f.provenance, "news_hits": f.news_hits} for f in match.factors])
+
+
+def _text(item):
+    text = "\n".join(part for part in (item.get("summary"), item.get("body")) if part)
+    return (text or item["title"])[:MAX_TEXT_CHARS]
+
+
+def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
+    uid, news_id = match.company_uid, match.news_id
+    trace = storage.Trace(conn, uid, news_id)
+    llm = llm_factory(on_call=trace.llm_hook())
+    try:
+        trace.step("input", "match", output=match)
+        trace.step("input", "event_analysis", output=analysis)
+        matched_factors = [f.factor for f in match.factors]
+        gathered = {
+            "company_profile": trace.run("tool", "company_profile", lambda: tools.call(ctx, "company_profile",
+                                                                                        {"uid": uid}),
+                                         input={"uid": uid}),
+            "sensitivities": trace.run("tool", "sensitivities", lambda: tools.call(
+                ctx, "sensitivities", {"uid": uid, "factors": matched_factors}),
+                input={"uid": uid, "factors": matched_factors}),
+        }
+        event_json, matched_json = _json(analysis.model_dump(mode="json")), _matched(match)
+
+        plan_prompt = prompts.get("agent_plan")
+        plan = trace.run("llm", "plan", lambda: llm.structured(
+            [{"role": "user", "content": plan_prompt.render(
+                max_calls=MAX_TOOL_CALLS, uid=uid, tools=tools.describe(), event=event_json, matched=matched_json,
+                context=_json(gathered))}],
+            AgentPlan, role=PLAN_ROLE, prompt=plan_prompt, purpose="plan"))
+        for tool_call in plan.tool_calls[:MAX_TOOL_CALLS]:
+            key = tool_call.name if tool_call.name not in gathered else f"{tool_call.name}:{len(gathered)}"
+            try:
+                gathered[key] = trace.run("tool", tool_call.name, lambda: tools.call(ctx, tool_call.name,
+                                                                                      tool_call.args),
+                                          input=tool_call.args)
+            except tools.ToolError as e:
+                log.warning("tool call skipped: %s", e)
+
+        write_prompt = prompts.get("insight_write")
+        draft = trace.run("llm", "write_insight", lambda: llm.structured(
+            [{"role": "user", "content": write_prompt.render(
+                news_id=news_id, title=news.item["title"], text=_text(news.item), event=event_json,
+                matched=matched_json, context=_json(gathered))}],
+            InsightDraft, role=WRITE_ROLE, prompt=write_prompt, purpose="write_insight", max_tokens=WRITE_MAX_TOKENS))
+
+        insight = Insight(company_uid=uid, news_ids=[news_id], trace_id=trace.id, **draft.model_dump())
+        insight_id = storage.save_insight(conn, insight, score=match.score)
+        trace.step("output", "insight", output={"insight_id": insight_id})
+        trace.finish()
+        return insight_id, insight
+    except Exception as e:
+        trace.finish("failed", str(e)[:500])
+        raise
+    finally:
+        llm.close()
+
+
+def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=LLM):
+    matches = matcher.for_company(uid, ctx.news, limit=limit * 3)
+    news_by_id = {n.item["news_id"]: n for n in ctx.news}
+    event_llm = llm_factory(on_call=lambda call: storage.record_llm_call(conn, call))
+    results = []
+    try:
+        for match in matches:
+            if len(results) >= limit:
+                break
+            existing = storage.find_insight(conn, uid, match.news_id)
+            if existing and not force:
+                results.append(("cached", existing["id"]))
+                continue
+            news = news_by_id[match.news_id]
+            analysis = analyze_event(news, event_llm, conn)
+            if analysis.business_relevance < MIN_BUSINESS_RELEVANCE:
+                log.info("skipped %s: business relevance %.2f", match.news_id, analysis.business_relevance)
+                continue
+            try:
+                insight_id, _ = personalize(match, news, analysis, ctx, conn, llm_factory)
+                results.append(("new", insight_id))
+            except LLMError as e:
+                log.warning("insight for %s failed: %s", match.news_id, e)
+    finally:
+        event_llm.close()
+    return results
+
+
+if __name__ == "__main__":
+    from backend.company import db
+    from backend.company.index import load_or_build
+    from backend.company.profile import ProfileBuilder
+    from backend.news import store
+
+    parser = argparse.ArgumentParser(description="Generate insights for a company")
+    parser.add_argument("uid")
+    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--days", type=float, default=3)
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    data = db.open_case()
+    profiles = ProfileBuilder(data)
+    with closing(db.connect()) as company_conn:
+        index = load_or_build(data, ProfileBuilder(data), company_conn)
+    with closing(store.connect()) as news_conn:
+        items = store.recent_items(news_conn, days=args.days)
+    matcher = Matcher(index)
+    ctx = tools.AgentContext(profiles=profiles, news=matcher.prepare(items), bank=get_source())
+    with closing(storage.connect()) as conn:
+        for status, insight_id in analyze_company(args.uid, ctx, matcher, conn, limit=args.limit, force=args.force):
+            row = storage.get_insight(conn, insight_id)
+            insight = row["insight"]
+            print(f"\n[{status}] {insight_id} score={row['score']} impact={insight['impact']} "
+                  f"relevance={insight['relevance']}")
+            for section in ("what_happened", "why_it_matters", "risks", "opportunities", "actions", "bank_view"):
+                for claim in insight[section]:
+                    print(f"  {section:15} [{claim['provenance']}] {claim['text']}")
