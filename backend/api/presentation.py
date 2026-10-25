@@ -8,7 +8,7 @@ from backend.interpret import cards, feedback, qa
 from backend.interpret.roles import roles
 from backend.news import store
 from backend.llm.client import LLMError
-from backend.schemas import FeedbackRequest, InsightAnswer, InsightCard, QuestionRequest
+from backend.schemas import FeedbackRequest, InsightAnswer, InsightCard, NextActionRequest, QuestionRequest
 
 router = APIRouter()
 
@@ -77,6 +77,23 @@ def insight_feedback(insight_id: str):
         if storage.get_insight(conn, insight_id) is None:
             raise HTTPException(404, f"insight {insight_id} not found")
         return storage.feedback_counts(conn, insight_id)
+
+
+@router.post("/insights/{insight_id}/requests", status_code=201)
+def add_request(insight_id: str, body: NextActionRequest):
+    role = _role(body.role)
+    with closing(storage.connect()) as conn:
+        row = storage.get_insight(conn, insight_id)
+        if row is None:
+            raise HTTPException(404, f"insight {insight_id} not found")
+        return storage.add_request(conn, insight_id, row["company_uid"], body.kind.value, role=role,
+                                   comment=body.comment, preferred_time=body.preferred_time)
+
+
+@router.get("/companies/{uid}/requests")
+def company_requests(uid: str, limit: int = Query(50, ge=1, le=200)):
+    with closing(storage.connect()) as conn:
+        return storage.company_requests(conn, uid, limit=limit)
 
 
 @router.get("/metrics/quality")

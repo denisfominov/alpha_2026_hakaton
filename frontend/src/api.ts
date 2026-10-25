@@ -129,6 +129,7 @@ export type InsightCard = {
   sections_order: string[];
   trace_id: string | null;
   feedback: Record<string, number>;
+  next_action: NextActionKind | null;
 };
 
 export type TraceStep = { kind: string; name: string; ms: number | null; error: string | null };
@@ -203,6 +204,10 @@ export type InsightAnswer = {
 
 export type FeedbackKind = "useful" | "not_useful" | "hide" | "unhide" | "open_source";
 
+export type NextActionKind = "contact_manager" | "leave_request" | "callback";
+
+export type NextActionResult = { id: string; kind: NextActionKind; status: string; created_at: string };
+
 const json = (body: unknown): RequestInit => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -214,6 +219,11 @@ export const getQuestions = (insightId: string) =>
 
 export const askQuestion = (insightId: string, question: string, role: string) =>
   request<InsightAnswer>(`/insights/${encodeURIComponent(insightId)}/ask`, json({ question, role }));
+
+export const sendNextAction = (insightId: string, kind: NextActionKind, role: string, comment: string,
+  preferredTime: string) =>
+  request<NextActionResult>(`/insights/${encodeURIComponent(insightId)}/requests`,
+    json({ kind, role, comment: comment.trim() || null, preferred_time: preferredTime.trim() || null }));
 
 export const sendFeedback = (insightId: string, kind: FeedbackKind, role: string, sourceUrl?: string) =>
   request<{ id: string; counts: Record<string, number> }>(`/insights/${encodeURIComponent(insightId)}/feedback`,

@@ -6,6 +6,7 @@ from backend.interpret.roles import apply_role, rank
 from backend.schemas import ClaimView, InsightCard, NewsLink, SourceView
 
 FEED_WINDOW = 200
+NEXT_ACTION_BY_IMPACT = {"high": "callback", "medium": "contact_manager", "low": "leave_request"}
 
 
 def news_links(news_conn, news_ids):
@@ -57,6 +58,7 @@ def build_card(row, links, analysis=None, matched_factors=()):
         headline=headline, published_at=news[0].published_at if news else None, news=news,
         event_summary=(analysis or {}).get("summary"), sections=sections, provenance_counts=dict(counts),
         has_bank_view=bool(sections["bank_view"]), matched_factors=list(matched_factors),
+        next_action=NEXT_ACTION_BY_IMPACT.get(insight["impact"]),
         sections_order=list(sections), trace_id=row["trace_id"])
 
 

@@ -28,6 +28,7 @@ def metrics(conn, since=None):
         if event["kind"] in RATED:
             by_role[event["role"] or "unknown"].append(event)
             by_impact[event["impact"] or "unknown"].append(event)
+    requests = storage.request_counts(conn, since)
     statuses = storage.insight_status_counts(conn, since)
     steps = storage.step_counts(conn, ["write_insight", "rewrite_insight", "drop_failed"], since)
     written = steps.get("write_insight", 0)
@@ -46,6 +47,11 @@ def metrics(conn, since=None):
             "total": sum(questions.values()),
             "insights_with_questions": len(questions),
             "per_insight": _rate(sum(questions.values()), len(questions)),
+        },
+        "next_actions": {
+            "by_kind": requests,
+            "requests": sum(item["requests"] for item in requests.values()),
+            "action_rate": _rate(sum(item["insights"] for item in requests.values()), len(with_feedback)),
         },
         "ai_quality": {
             "insights_by_status": statuses,

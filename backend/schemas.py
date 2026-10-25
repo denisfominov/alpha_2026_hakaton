@@ -321,6 +321,7 @@ class InsightCard(BaseModel):
     role_score: float | None = None
     role_focus: list[str] = []
     feedback: dict[str, int] = {}
+    next_action: str | None = None
     trace_id: str | None = None
 
 
@@ -363,4 +364,17 @@ class FeedbackRequest(BaseModel):
     role: str | None = None
     comment: str | None = Field(None, max_length=2000)
     source_url: str | None = Field(None, max_length=2000)
+
+
+class NextActionKind(str, Enum):
+    CONTACT_MANAGER = "contact_manager"
+    LEAVE_REQUEST = "leave_request"
+    CALLBACK = "callback"
+
+
+class NextActionRequest(BaseModel):
+    kind: NextActionKind
+    role: str | None = None
+    comment: str | None = Field(None, max_length=2000)
+    preferred_time: str | None = Field(None, max_length=100)
 
