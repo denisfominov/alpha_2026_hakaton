@@ -42,7 +42,7 @@ class Sensitivity(BaseModel):
 
 
 class IndustryShare(BaseModel):
-    okved2: str
+    industry: str
     label: str | None = None
     share: float
 
@@ -132,7 +132,8 @@ class CompanyProfile(BaseModel):
     okved_code: str | None = None
     okved_name: str | None = None
     okved2: str | None = None
-    okved2_label: str | None = None
+    industry: str | None = None
+    industry_label: str | None = None
     region: str | None = None
     city: str | None = None
     revenue: float | None = None

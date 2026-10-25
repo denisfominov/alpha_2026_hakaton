@@ -56,3 +56,4 @@ def test_reference(data):
     assert {c["name"] for c in ref["countries"]} == {"КИТАЙ", "ТУРЦИЯ", "ИНДИЯ"}
     assert {"code": "46.51", "name": "activity 46.51", "companies": 1} in ref["okved"]
     assert any(f["factor"] == "key_rate" for f in ref["macro_factors"])
+    assert any(i["industry"] == "trade" and "46" in i["okved"] for i in ref["industries"])
