@@ -168,6 +168,31 @@ class NewsItem(BaseModel):
     key_facts: list[str] = []
 
 
+class Direction(str, Enum):
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+    MIXED = "mixed"
+    UNCLEAR = "unclear"
+
+
+class FactorEffect(BaseModel):
+    factor: str
+    direction: Direction
+    mechanism: str
+
+
+class EventAnalysis(BaseModel):
+    business_relevance: float = Field(ge=0, le=1)
+    summary: str
+    event_type: str
+    scope: str
+    horizon: str
+    facts: list[str] = []
+    actors: list[str] = []
+    effects: list[FactorEffect] = []
+    uncertainty: list[str] = []
+
+
 class MatchedFactor(BaseModel):
     factor: str
     contribution: float

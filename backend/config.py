@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     llm_timeout_s: float = 60.0
     llm_max_retries: int = 2
     llm_temperature: float = 0.2
+    llm_reasoning: dict[str, str] = {"reasoning": "low", "general": "off"}
 
     prompt_variants: dict[str, str] = {}
 

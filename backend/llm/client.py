@@ -88,21 +88,31 @@ class LLM:
         model = self.model(role)
         call = LLMCall(role=role, model=model, started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                        ms=0, prompt=prompt.id if prompt else None, purpose=purpose)
-        started = time.monotonic()
+        effort = params.pop("reasoning", self.settings.llm_reasoning.get(role))
+        if effort:
+            params["extra_body"] = {**params.get("extra_body", {}),
+                                    "reasoning": {"enabled": False} if effort == "off" else {"effort": effort}}
+        started, response = time.monotonic(), None
         try:
             response = self.client.chat.completions.create(
                 model=model, messages=messages, temperature=params.pop("temperature", self.settings.llm_temperature),
                 **params)
-            content = response.choices[0].message.content or ""
-        except (openai.OpenAIError, IndexError) as e:
-            call.ms, call.ok, call.error = int((time.monotonic() - started) * 1000), False, str(e)[:300]
-            self._record(call)
+            choice = response.choices[0]
+            content = choice.message.content or ""
+            if not content and choice.finish_reason == "length":
+                raise LLMError("the model used the whole token limit without an answer")
+        except (openai.OpenAIError, LLMError, IndexError) as e:
+            call.ok, call.error = False, str(e)[:300]
+            self._finish(call, started, response)
             raise LLMError(str(e)) from e
+        self._finish(call, started, response)
+        return content
+
+    def _finish(self, call, started, response):
         call.ms = int((time.monotonic() - started) * 1000)
-        if response.usage:
+        if response is not None and response.usage:
             call.prompt_tokens, call.completion_tokens = response.usage.prompt_tokens, response.usage.completion_tokens
         self._record(call)
-        return content
 
     def structured(self, messages, schema: type[BaseModel], role="general", prompt=None, purpose=None, **params):
         instruction = prompts.get("structured_output").render(
