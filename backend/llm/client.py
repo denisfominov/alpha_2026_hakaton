@@ -5,13 +5,13 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-import httpx
+import openai
 from pydantic import BaseModel, ValidationError
 
 from backend.config import get_settings
+from backend.llm import prompts
 
 ROLES = ("fast", "reasoning", "general")
-RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504}
 FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
 
 log = logging.getLogger("llm")
@@ -27,11 +27,12 @@ class LLMCall:
     model: str
     started_at: str
     ms: int
+    prompt: str | None = None
+    purpose: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     ok: bool = True
     error: str | None = None
-    purpose: str | None = None
 
 
 @dataclass
@@ -61,16 +62,12 @@ def extract_json(text):
 
 
 class LLM:
-    def __init__(self, settings=None, transport=None, on_call=None):
+    def __init__(self, settings=None, on_call=None):
         self.settings = settings or get_settings()
-        if not self.settings.llm_base_url:
-            raise LLMError("LLM_BASE_URL is not set")
-        self.client = httpx.Client(
-            base_url=self.settings.llm_base_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {self.settings.llm_api_key}"},
-            timeout=self.settings.llm_timeout_s,
-            transport=transport,
-        )
+        if not self.settings.llm_base_url or not self.settings.llm_api_key:
+            raise LLMError("LLM_BASE_URL and LLM_API_KEY must be set")
+        self.client = openai.OpenAI(base_url=self.settings.llm_base_url, api_key=self.settings.llm_api_key,
+                                    timeout=self.settings.llm_timeout_s, max_retries=self.settings.llm_max_retries)
         self.usage = Usage()
         self.on_call = on_call
 
@@ -81,61 +78,45 @@ class LLM:
 
     def _record(self, call):
         self.usage.add(call)
-        log.info("call role=%s model=%s ms=%d in=%s out=%s ok=%s%s", call.role, call.model, call.ms,
-                 call.prompt_tokens, call.completion_tokens, call.ok, f" error={call.error}" if call.error else "")
+        log.info("call role=%s model=%s prompt=%s ms=%d in=%s out=%s ok=%s%s", call.role, call.model, call.prompt,
+                 call.ms, call.prompt_tokens, call.completion_tokens, call.ok,
+                 f" error={call.error}" if call.error else "")
         if self.on_call:
             self.on_call(call)
 
-    def _post(self, payload):
-        error = None
-        for attempt in range(self.settings.llm_max_retries + 1):
-            if attempt:
-                time.sleep(min(2 ** attempt, 10))
-            try:
-                response = self.client.post("/chat/completions", json=payload)
-            except httpx.TransportError as e:
-                error = f"network: {e.__class__.__name__}"
-                continue
-            if response.status_code == 200:
-                return response.json()
-            error = f"HTTP {response.status_code}: {response.text[:300]}"
-            if response.status_code not in RETRY_STATUS:
-                break
-        raise LLMError(error)
-
-    def chat(self, messages, role="general", purpose=None, **params):
+    def chat(self, messages, role="general", prompt=None, purpose=None, **params):
         model = self.model(role)
-        payload = {"model": model, "messages": messages, "temperature": self.settings.llm_temperature, **params}
-        started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        call = LLMCall(role=role, model=model, started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                       ms=0, prompt=prompt.id if prompt else None, purpose=purpose)
         started = time.monotonic()
         try:
-            body = self._post(payload)
-            content = body["choices"][0]["message"].get("content") or ""
-        except (LLMError, KeyError, IndexError, ValueError) as e:
-            self._record(LLMCall(role=role, model=model, started_at=started_at,
-                                 ms=int((time.monotonic() - started) * 1000), ok=False, error=str(e)[:300],
-                                 purpose=purpose))
+            response = self.client.chat.completions.create(
+                model=model, messages=messages, temperature=params.pop("temperature", self.settings.llm_temperature),
+                **params)
+            content = response.choices[0].message.content or ""
+        except (openai.OpenAIError, IndexError) as e:
+            call.ms, call.ok, call.error = int((time.monotonic() - started) * 1000), False, str(e)[:300]
+            self._record(call)
             raise LLMError(str(e)) from e
-        usage = body.get("usage") or {}
-        self._record(LLMCall(role=role, model=model, started_at=started_at, ms=int((time.monotonic() - started) * 1000),
-                             prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
-                             purpose=purpose))
+        call.ms = int((time.monotonic() - started) * 1000)
+        if response.usage:
+            call.prompt_tokens, call.completion_tokens = response.usage.prompt_tokens, response.usage.completion_tokens
+        self._record(call)
         return content
 
-    def structured(self, messages, schema: type[BaseModel], role="general", purpose=None, **params):
-        instruction = {"role": "system",
-                       "content": "Reply with a single JSON object that matches this JSON schema, without any other "
-                                  "text:\n" + json.dumps(schema.model_json_schema(), ensure_ascii=False)}
-        messages = [instruction, *messages]
+    def structured(self, messages, schema: type[BaseModel], role="general", prompt=None, purpose=None, **params):
+        instruction = prompts.get("structured_output").render(
+            schema=json.dumps(schema.model_json_schema(), ensure_ascii=False))
+        messages = [{"role": "system", "content": instruction}, *messages]
         for attempt in range(2):
-            raw = self.chat(messages, role=role, purpose=purpose, **params)
+            raw = self.chat(messages, role=role, prompt=prompt, purpose=purpose, **params)
             try:
                 return schema.model_validate(extract_json(raw))
             except (ValueError, ValidationError) as e:
                 if attempt:
                     raise LLMError(f"invalid structured response: {e}") from e
-                messages = [*messages, {"role": "assistant", "content": raw},
-                            {"role": "user", "content": f"The JSON is invalid: {e}. Reply with corrected JSON only."}]
+                retry = prompts.get("structured_retry").render(error=str(e)[:1000])
+                messages = [*messages, {"role": "assistant", "content": raw}, {"role": "user", "content": retry}]
 
     def close(self):
         self.client.close()

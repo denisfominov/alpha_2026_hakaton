@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     llm_temperature: float = 0.2
 
+    prompt_variants: dict[str, str] = {}
+
 
 @lru_cache
 def get_settings():
