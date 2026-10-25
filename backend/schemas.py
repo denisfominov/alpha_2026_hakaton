@@ -168,6 +168,30 @@ class NewsItem(BaseModel):
     key_facts: list[str] = []
 
 
+class MatchedFactor(BaseModel):
+    factor: str
+    contribution: float
+    news_weight: float
+    company_weight: float
+    idf: float
+    scope: str
+    provenance: Provenance
+    news_hits: list[str] = []
+
+
+class NewsMatch(BaseModel):
+    news_id: str
+    company_uid: str
+    score: float
+    title: str
+    url: str | None = None
+    source: str
+    sources: list[str] = []
+    published_at: datetime | None = None
+    freshness: float
+    factors: list[MatchedFactor] = []
+
+
 class Impact(str, Enum):
     LOW = "low"
     MEDIUM = "medium"
