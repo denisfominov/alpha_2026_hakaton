@@ -3,7 +3,7 @@ import json
 import logging
 from contextlib import closing
 
-from backend.analysis import storage, tools
+from backend.analysis import check, storage, tools
 from backend.analysis.bank import get_source
 from backend.analysis.event import analyze_event
 from backend.analysis.match import Matcher
@@ -17,6 +17,7 @@ MAX_TOOL_CALLS = 6
 MIN_BUSINESS_RELEVANCE = 0.3
 MAX_TEXT_CHARS = 4000
 WRITE_MAX_TOKENS = 4000
+MAX_REWRITES = 1
 
 log = logging.getLogger("agent")
 
@@ -75,9 +76,34 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
                 matched=matched_json, context=_json(gathered))}],
             InsightDraft, role=WRITE_ROLE, prompt=write_prompt, purpose="write_insight", max_tokens=WRITE_MAX_TOKENS))
 
+        allowed = check.collect_sources(gathered) | {("news", news_id), ("event_analysis", news_id)}
+        numbers = check.context_numbers(news.item["title"], _text(news.item), analysis.model_dump(mode="json"),
+                                        gathered)
+        draft, report = check.verify(draft, allowed, numbers)
+        trace.step("check", "verify", output=report.summary())
+        fix_prompt = prompts.get("insight_fix")
+        for attempt in range(MAX_REWRITES):
+            if report.ok:
+                break
+            previous = draft
+            draft = trace.run("llm", "rewrite_insight", lambda: llm.structured(
+                [{"role": "user", "content": fix_prompt.render(
+                    issues="\n".join(f"- {i.text()}" for i in report.issues),
+                    draft=_json(previous.model_dump(mode="json")), news_id=news_id, title=news.item["title"],
+                    text=_text(news.item), event=event_json, context=_json(gathered))}],
+                InsightDraft, role=WRITE_ROLE, prompt=fix_prompt, purpose="rewrite_insight",
+                max_tokens=WRITE_MAX_TOKENS))
+            draft, report = check.verify(draft, allowed, numbers)
+            trace.step("check", f"verify_after_rewrite_{attempt + 1}", output=report.summary())
+        status = "ready"
+        if not report.ok:
+            draft, complete = check.drop_failed(draft, report)
+            status = "ready" if complete else "needs_review"
+            trace.step("check", "drop_failed", output={"status": status, "dropped": [i.text() for i in report.issues]})
+
         insight = Insight(company_uid=uid, news_ids=[news_id], trace_id=trace.id, **draft.model_dump())
-        insight_id = storage.save_insight(conn, insight, score=match.score)
-        trace.step("output", "insight", output={"insight_id": insight_id})
+        insight_id = storage.save_insight(conn, insight, score=match.score, status=status)
+        trace.step("output", "insight", output={"insight_id": insight_id, "status": status})
         trace.finish()
         return insight_id, insight
     except Exception as e:
