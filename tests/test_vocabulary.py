@@ -1,8 +1,13 @@
 import pytest
 
 from backend import factors
+from backend.company.index import targets
+from backend.company.load import data_dir
+from backend.company.load import load as load_case
 from backend.company.profile import ProfileBuilder
 from backend.vocabulary import SECTIONS, load
+
+PROFILE_SAMPLE = 300
 
 
 def test_sections_present():
@@ -45,3 +50,39 @@ def test_common_factors_apply_to_every_company(profile_of_any):
 @pytest.fixture
 def profile_of_any(data):
     return ProfileBuilder(data).build("U_3")
+
+
+def news_factor_names():
+    raw = load()
+    return ({key for key, entry in raw["topics"].items() if entry["words"]}
+            | {factors.industry(key) for key, entry in raw["industries"].items() if entry["words"]}
+            | {factors.country(key) for key, words in raw["countries"].items() if words}
+            | {factors.region(key) for key, words in raw["regions"].items() if words})
+
+
+def company_factor_names(companies):
+    countries = companies["FTS_COUNTRY_NAME"].dropna().str.split(",").explode().str.strip()
+    industries = {factors.industry_of(code) for code in companies["MAINOKVED_CODE"].dropna().unique()} - {None}
+    constants = {value for name, value in vars(factors).items() if name.isupper() and isinstance(value, str)}
+    return (constants
+            | {factor for key in industries for factor in factors.industry_factors(key)}
+            | {factors.industry(key) for key in industries}
+            | {factors.country(name) for name in countries[countries != ""]}
+            | {factors.region(name) for name in companies["REGION"].dropna()})
+
+
+@pytest.fixture(scope="module")
+def case():
+    if data_dir() is None:
+        pytest.skip("case CSVs are not in data/")
+    return load_case()
+
+
+def test_every_possible_company_factor_can_come_from_news(case):
+    assert company_factor_names(case.companies) - news_factor_names() == set()
+
+
+def test_real_profiles_use_only_news_factor_names(case):
+    builder = ProfileBuilder(case)
+    names = {s.factor for uid in targets(case.companies)[:PROFILE_SAMPLE] for s in builder.build(uid).sensitivities}
+    assert names - news_factor_names() == set()
