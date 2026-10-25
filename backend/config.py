@@ -30,8 +30,7 @@ class Settings(BaseSettings):
 
     prompt_variants: dict[str, str] = {}
 
-    bank_analytics: str = "none"
-
+    bank_analytics: str = "backend.bank.search:AlfaBankAnalytics"
 
 @lru_cache
 def get_settings():
