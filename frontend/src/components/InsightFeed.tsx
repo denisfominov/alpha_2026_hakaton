@@ -113,6 +113,7 @@ export function InsightFeed({ companyId, role }: { companyId: string; role: Role
       {load.kind === "ok" && load.cards.length > 0 && (
         <ul className="insight-list">{load.cards.map((c) => <CardItem key={c.id} card={c} industry={industry} />)}</ul>
       )}
+      <p className="disclaimer">{texts.disclaimer}</p>
     </section>
   );
 }

@@ -90,6 +90,18 @@ CREATE TABLE IF NOT EXISTS insight_feedback (
 );
 CREATE INDEX IF NOT EXISTS insight_feedback_insight ON insight_feedback (insight_id);
 CREATE INDEX IF NOT EXISTS insight_feedback_company ON insight_feedback (company_uid, kind);
+CREATE TABLE IF NOT EXISTS insight_requests (
+    id TEXT PRIMARY KEY,
+    insight_id TEXT NOT NULL,
+    company_uid TEXT NOT NULL,
+    role TEXT,
+    kind TEXT NOT NULL,
+    comment TEXT,
+    preferred_time TEXT,
+    status TEXT NOT NULL DEFAULT 'new',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS insight_requests_company ON insight_requests (company_uid, created_at);
 """
 
 
@@ -277,6 +289,27 @@ def question_counts(conn, since=None):
     rows = conn.execute("SELECT insight_id, COUNT(*) AS n FROM insight_questions WHERE created_at >= ? "
                         "GROUP BY insight_id", (since or "",)).fetchall()
     return {row["insight_id"]: row["n"] for row in rows}
+
+
+def add_request(conn, insight_id, company_uid, kind, role=None, comment=None, preferred_time=None):
+    request_id, created_at = uuid.uuid4().hex, _now()
+    with conn:
+        conn.execute("INSERT INTO insight_requests (id, insight_id, company_uid, role, kind, comment, preferred_time, "
+                     "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (request_id, insight_id, company_uid, role, kind, comment, preferred_time, created_at))
+    return {"id": request_id, "insight_id": insight_id, "kind": kind, "status": "new", "created_at": created_at}
+
+
+def company_requests(conn, company_uid, limit=50):
+    rows = conn.execute("SELECT * FROM insight_requests WHERE company_uid = ? ORDER BY created_at DESC LIMIT ?",
+                        (company_uid, limit)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def request_counts(conn, since=None):
+    rows = conn.execute("SELECT kind, COUNT(*) AS n, COUNT(DISTINCT insight_id) AS insights FROM insight_requests "
+                        "WHERE created_at >= ? GROUP BY kind", (since or "",)).fetchall()
+    return {row["kind"]: {"requests": row["n"], "insights": row["insights"]} for row in rows}
 
 
 def insight_status_counts(conn, since=None):

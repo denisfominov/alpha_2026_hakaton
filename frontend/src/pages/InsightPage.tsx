@@ -3,6 +3,7 @@ import { getCard, getTrace, sendFeedback, type InsightCard, type Trace } from ".
 import { AskPanel } from "../components/AskPanel";
 import { Claim, ExternalLink, Provenance } from "../components/Claims";
 import { FeedbackBar } from "../components/FeedbackBar";
+import { NextActions } from "../components/NextActions";
 import { loadSelection } from "../selection";
 import { texts } from "../texts";
 
@@ -126,6 +127,8 @@ export function InsightPage({ insightId, onBack }: { insightId: string; onBack: 
               </section>
             ))}
 
+            <NextActions insightId={card.id} role={role} recommended={card.next_action} />
+
             <AskPanel insightId={card.id} role={role} onOpen={openSource} />
 
             <section className="widget">
@@ -137,6 +140,8 @@ export function InsightPage({ insightId, onBack }: { insightId: string; onBack: 
               {trace.kind === "missing" && <p className="muted">{t.traceMissing}</p>}
               {trace.kind === "ok" && <TraceView trace={trace.trace} />}
             </section>
+
+            <p className="disclaimer">{texts.disclaimer}</p>
           </>
         );
       })()}
