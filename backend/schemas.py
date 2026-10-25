@@ -273,3 +273,47 @@ class Insight(BaseModel):
     bank_view: list[Claim] = []
     impact_reason: str | None = None
     trace_id: str | None = None
+
+
+class SourceView(BaseModel):
+    kind: str
+    ref: str
+    title: str | None = None
+    url: str | None = None
+    quote: str | None = None
+
+
+class ClaimView(BaseModel):
+    text: str
+    provenance: Provenance
+    confidence: float | None = None
+    sources: list[SourceView] = []
+
+
+class NewsLink(BaseModel):
+    source: str
+    title: str
+    url: str | None = None
+    published_at: datetime | None = None
+
+
+class InsightCard(BaseModel):
+    id: str
+    company_uid: str
+    news_id: str
+    status: str
+    created_at: datetime
+    score: float | None = None
+    relevance: float
+    impact: Impact
+    impact_reason: str | None = None
+    title: str
+    headline: str | None = None
+    published_at: datetime | None = None
+    news: list[NewsLink] = []
+    event_summary: str | None = None
+    sections: dict[str, list[ClaimView]] = {}
+    provenance_counts: dict[str, int] = {}
+    has_bank_view: bool = False
+    trace_id: str | None = None
+
