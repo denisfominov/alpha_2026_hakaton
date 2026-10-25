@@ -21,6 +21,7 @@ HOLDING_OKVED = ("64.2", "70.1")
 GROUP_WEIGHT = 0.6
 GROUP_REGION_SHARE = 0.1
 GROUP_MIN_SHARE = 0.3
+COMMON_WEIGHT = 0.2
 
 PRODUCTS = {
     "CL_PRODUCT_RKO_MARK": "settlement_account",
@@ -79,6 +80,8 @@ class ProfileBuilder:
         companies = data.companies
         self.companies = companies
         self.okved2 = companies["MAINOKVED_CODE"].str[:2]
+        self.industry = companies["MAINOKVED_CODE"].map(
+            lambda code: factors.industry_of(code) if isinstance(code, str) else None)
         self.group_index = companies.groupby("GROUP_ID").indices
         self.positions = self._positions(companies)
 
@@ -115,7 +118,7 @@ class ProfileBuilder:
     def build(self, uid):
         row = self.companies.loc[uid]
         okved2 = self.okved2.loc[uid] if pd.notna(self.okved2.loc[uid]) else None
-        okved2_label, _ = factors.okved2_section(okved2)
+        industry = self.industry.loc[uid] if isinstance(self.industry.loc[uid], str) else None
         products = [name for column, name in PRODUCTS.items() if _flag(row, column)]
         countries = _split_countries(_value(row, "FTS_COUNTRY_NAME"))
 
@@ -127,7 +130,8 @@ class ProfileBuilder:
             okved_code=_value(row, "MAINOKVED_CODE"),
             okved_name=_value(row, "MAINOKVED_NAME"),
             okved2=okved2,
-            okved2_label=okved2_label,
+            industry=industry,
+            industry_label=factors.industry_label(industry),
             region=_value(row, "REGION"),
             city=_value(row, "CITY"),
             revenue=_value(row, "REVENUE_COMPANY"),
@@ -175,7 +179,7 @@ class ProfileBuilder:
             revenue=_value(row, "GROUP_REVENUE"),
             is_large=bool(row["IS_LARGE"]),
             clients=int(members["IS_CLIENT"].sum()),
-            industries=self._industry_shares(members["MAINOKVED_CODE"].str[:2], members["REVENUE_COMPANY"]),
+            industries=self._industry_shares(self.industry.loc[members.index], members["REVENUE_COMPANY"]),
             regions=members["REGION"].dropna().value_counts().index[:TOP_INDUSTRIES].tolist(),
             members=self._members(members, _value(row, "GROUP_REVENUE"), received, paid) if several else [],
             internal_amount=float(internal["PAY_AMT"].sum()),
@@ -244,15 +248,15 @@ class ProfileBuilder:
             return "operating_company", "both pays and receives inside the group"
         return "operating_company", "no payments inside the group"
 
-    def _industry_shares(self, okved2, weights, total=None):
-        okved2 = pd.Series(okved2).reset_index(drop=True)
+    def _industry_shares(self, industries, weights, total=None):
+        industries = pd.Series(industries).reset_index(drop=True)
         weights = pd.Series(weights, dtype=float).reset_index(drop=True).fillna(0)
         if weights.sum() == 0:
-            weights = pd.Series(1.0, index=okved2.index)
+            weights = pd.Series(1.0, index=industries.index)
         total = total or weights.sum()
-        shares = weights.groupby(okved2).sum().sort_values(ascending=False) / total
-        return [IndustryShare(okved2=code, label=factors.okved2_section(code)[0], share=round(float(share), 4))
-                for code, share in shares.head(TOP_INDUSTRIES).items() if share > 0]
+        shares = weights.groupby(industries).sum().sort_values(ascending=False) / total
+        return [IndustryShare(industry=key, label=factors.industry_label(key), share=round(float(share), 4))
+                for key, share in shares.head(TOP_INDUSTRIES).items() if share > 0]
 
     def _position_list(self, uid):
         result = []
@@ -294,7 +298,7 @@ class ProfileBuilder:
             top1_share=round(float(share.max()), 4),
             hhi=round(float((share ** 2).sum()), 4),
             top=[self._counterparty(r[other], r) for _, r in top.iterrows()],
-            industries=self._industry_shares(self.okved2.reindex(rows.loc[known, other]),
+            industries=self._industry_shares(self.industry.reindex(rows.loc[known, other]),
                                              rows.loc[known, "PAY_AMT"], total),
         )
 
@@ -330,7 +334,7 @@ class ProfileBuilder:
         source = SourceRef(kind="payment_graph", ref=f"{ref}:{flow.direction}")
         claims = [Claim(
             text=f"{subject}: {item.share:.0%} of {flow.direction} payments outside the group {verb} companies in "
-                 f"OKVED {item.okved2} ({item.label or 'unknown section'}): {role}",
+                 f"industry {item.industry}: {role}",
             provenance=Provenance.HYPOTHESIS,
             sources=[source],
             confidence=round(min(0.9, 0.3 + item.share), 2),
@@ -390,11 +394,14 @@ class ProfileBuilder:
             if source not in item.sources:
                 item.sources.append(source)
 
-        if profile.okved2:
+        if profile.industry:
             source = _field("MAINOKVED_CODE")
-            add(factors.industry(profile.okved2), 1.0, f"main activity: {profile.okved_code}", source)
-            for factor in factors.okved2_section(profile.okved2)[1]:
-                add(factor, 0.6, f"typical driver for {profile.okved2_label}", source)
+            add(factors.industry(profile.industry), 1.0, f"main activity: {profile.okved_code}", source)
+            for factor in factors.industry_factors(profile.industry):
+                add(factor, 0.6, f"typical driver for industry {profile.industry}", source)
+
+        for factor in (factors.TAXES, factors.REGULATION):
+            add(factor, COMMON_WEIGHT, "applies to every company", SourceRef(kind="rule", ref="all_companies"))
 
         if profile.region:
             add(factors.region(profile.region), 0.5, "registered in the region", _field("REGION"))
@@ -418,9 +425,9 @@ class ProfileBuilder:
         if profile.group:
             source = SourceRef(kind="group", ref=profile.group.group_id)
             for item in profile.group.industries:
-                if item.okved2 != profile.okved2 and item.share >= GROUP_INDUSTRY_SHARE:
-                    add(factors.industry(item.okved2), 0.4,
-                        f"{item.share:.0%} of group revenue is in {item.label or item.okved2}", source, scope="group")
+                if item.industry != profile.industry and item.share >= GROUP_INDUSTRY_SHARE:
+                    add(factors.industry(item.industry), 0.4,
+                        f"{item.share:.0%} of group revenue is in industry {item.industry}", source, scope="group")
             uids, revenue, traits = self.group_traits[profile.group.group_id]
             if traits:
                 others = np.ones(len(uids), dtype=bool)
@@ -448,9 +455,9 @@ class ProfileBuilder:
                 continue
             source = SourceRef(kind="payment_graph", ref=f"{ref}:{flow.direction}")
             for item in flow.industries:
-                if item.share >= INDUSTRY_HYPOTHESIS_SHARE and item.okved2 != profile.okved2:
-                    add(factors.industry(item.okved2), min(cap, base + item.share),
-                        f"{item.share:.0%} of {scope} {flow.direction} payments involve {item.label or item.okved2}",
+                if item.share >= INDUSTRY_HYPOTHESIS_SHARE and item.industry != profile.industry:
+                    add(factors.industry(item.industry), min(cap, base + item.share),
+                        f"{item.share:.0%} of {scope} {flow.direction} payments involve industry {item.industry}",
                         source, Provenance.HYPOTHESIS, scope)
 
         return sorted(merged.values(), key=lambda s: -s.weight)

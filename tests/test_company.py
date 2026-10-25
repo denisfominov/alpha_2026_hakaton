@@ -36,14 +36,14 @@ def test_profile_flows(profile):
     incoming = profile.incoming
     assert incoming.counterparties == 2
     assert incoming.known_share == pytest.approx(100 / 150, abs=1e-3)
-    assert incoming.industries[0].okved2 == "42"
+    assert incoming.industries[0].industry == "transport_logistics"
     assert profile.outgoing.intra_group_amount == 500
     assert profile.outgoing.counterparties == 1
 
 
 def test_profile_group_and_position(profile):
     assert profile.is_large and profile.group.size == 2
-    assert {i.okved2 for i in profile.group.industries} == {"46", "41"}
+    assert {i.industry for i in profile.group.industries} == {"trade", "construction_realty"}
     okved = next(p for p in profile.positions if p.scope == "okved")
     assert okved.rank == 1 and okved.peers == 1
 
@@ -52,13 +52,15 @@ def test_profile_sensitivities(profile):
     factors = {s.factor: s for s in profile.sensitivities}
     assert factors["key_rate"].weight == 0.9
     assert {"country:КИТАЙ", "country:ТУРЦИЯ", "foreign_trade", "labor_market"} <= factors.keys()
-    assert factors["industry:42"].provenance == Provenance.HYPOTHESIS
-    assert factors["industry:41"].provenance == Provenance.FACT
+    assert factors["industry:trade"].weight == 1.0
+    assert factors["industry:transport_logistics"].provenance == Provenance.HYPOTHESIS
+    assert factors["industry:construction_realty"].provenance == Provenance.FACT
+    assert factors["industry:construction_realty"].scope == "group"
     assert all(s.sources for s in profile.sensitivities)
 
 
 def test_profile_hypotheses_and_links(profile):
-    assert any(c.provenance == Provenance.HYPOTHESIS and "OKVED 42" in c.text for c in profile.hypotheses)
+    assert any(c.provenance == Provenance.HYPOTHESIS and "industry transport_logistics" in c.text for c in profile.hypotheses)
     assert [r.uid for r in profile.related] == ["U_3"]
     assert not profile.related[0].same_group
 
