@@ -68,6 +68,16 @@ CREATE TABLE IF NOT EXISTS insights (
     UNIQUE (company_uid, news_id)
 );
 CREATE INDEX IF NOT EXISTS insights_company ON insights (company_uid, status, created_at);
+CREATE TABLE IF NOT EXISTS insight_questions (
+    id TEXT PRIMARY KEY,
+    insight_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    role TEXT,
+    created_at TEXT NOT NULL,
+    trace_id TEXT,
+    answer TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS insight_questions_insight ON insight_questions (insight_id, created_at);
 """
 
 
@@ -202,6 +212,22 @@ def company_feed(conn, company_uid, limit=20, offset=0, status="ready"):
                         "ORDER BY score DESC, created_at DESC LIMIT ? OFFSET ?",
                         (company_uid, status, limit, offset)).fetchall()
     return [_insight_row(row) for row in rows]
+
+
+def save_answer(conn, insight_id, question, answer, role=None, trace_id=None):
+    answer_id = uuid.uuid4().hex
+    created_at = _now()
+    with conn:
+        conn.execute("INSERT INTO insight_questions (id, insight_id, question, role, created_at, trace_id, answer) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (answer_id, insight_id, question, role, created_at, trace_id, _dump(answer)))
+    return answer_id, created_at
+
+
+def insight_questions(conn, insight_id, limit=50):
+    rows = conn.execute("SELECT * FROM insight_questions WHERE insight_id = ? ORDER BY created_at, rowid LIMIT ?",
+                        (insight_id, limit)).fetchall()
+    return [{**{k: row[k] for k in row.keys() if k != "answer"}, "answer": _load(row["answer"])} for row in rows]
 
 
 def usage(conn, since=None):

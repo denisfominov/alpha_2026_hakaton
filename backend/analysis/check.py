@@ -51,7 +51,7 @@ def collect_sources(value, found=None):
     return found
 
 
-def _numbers(text):
+def numbers_in(text):
     return {n.replace(",", ".") for n in NUMBER.findall(text)}
 
 
@@ -62,7 +62,7 @@ def _forms(value):
 
 def context_numbers(*parts):
     text = " ".join(p if isinstance(p, str) else json.dumps(p, ensure_ascii=False, default=str) for p in parts)
-    numbers = _numbers(text)
+    numbers = numbers_in(text)
     known = numbers | {n.rstrip("0").rstrip(".") for n in numbers if "." in n}
     for n in numbers:
         value = float(n)
@@ -102,7 +102,7 @@ def verify(draft, allowed_sources, known_numbers):
                                            "a bank claim must cite bank analytics"))
             if section == "bank_view" and claim.provenance != Provenance.BANK:
                 report.issues.append(Issue(section, index, "bank_view_provenance", "bank_view holds only bank claims"))
-            unknown = sorted(_numbers(claim.text) - known_numbers - SMALL_NUMBERS)
+            unknown = sorted(numbers_in(claim.text) - known_numbers - SMALL_NUMBERS)
             if unknown:
                 report.issues.append(Issue(section, index, "unknown_numbers",
                                            f"numbers not found in the context: {', '.join(unknown)}"))

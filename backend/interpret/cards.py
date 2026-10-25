@@ -24,7 +24,7 @@ def news_links(news_conn, news_ids):
     return links
 
 
-def _source(ref, links, news_id):
+def source_view(ref, links, news_id):
     title, url = None, ref.get("url")
     if ref["kind"] == "news" and links.get(ref["ref"]):
         first = links[ref["ref"]][0]
@@ -44,7 +44,7 @@ def build_card(row, links, analysis=None, matched_factors=()):
     news_id = row["news_id"]
     news = links.get(news_id, [])
     sections = {section: [ClaimView(text=c["text"], provenance=c["provenance"], confidence=c.get("confidence"),
-                                    sources=[_source(s, links, news_id) for s in c.get("sources", [])])
+                                    sources=[source_view(s, links, news_id) for s in c.get("sources", [])])
                           for c in insight.get(section, [])]
                 for section in SECTIONS}
     counts = Counter(claim.provenance.value for claims in sections.values() for claim in claims)

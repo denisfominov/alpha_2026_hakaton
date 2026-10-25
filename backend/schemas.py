@@ -322,3 +322,29 @@ class InsightCard(BaseModel):
     role_focus: list[str] = []
     trace_id: str | None = None
 
+
+class QuestionRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=1000)
+    role: str | None = None
+
+
+class AnswerDraft(BaseModel):
+    answer: str
+    answerable: bool = True
+    claims: list[Claim] = []
+    follow_up: list[str] = []
+
+
+class InsightAnswer(BaseModel):
+    id: str
+    insight_id: str
+    question: str
+    role: str | None = None
+    created_at: datetime
+    answer: str
+    answerable: bool = True
+    claims: list[ClaimView] = []
+    follow_up: list[str] = []
+    issues: list[str] = []
+    trace_id: str | None = None
+
