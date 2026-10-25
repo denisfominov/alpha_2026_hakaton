@@ -68,6 +68,28 @@ CREATE TABLE IF NOT EXISTS insights (
     UNIQUE (company_uid, news_id)
 );
 CREATE INDEX IF NOT EXISTS insights_company ON insights (company_uid, status, created_at);
+CREATE TABLE IF NOT EXISTS insight_questions (
+    id TEXT PRIMARY KEY,
+    insight_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    role TEXT,
+    created_at TEXT NOT NULL,
+    trace_id TEXT,
+    answer TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS insight_questions_insight ON insight_questions (insight_id, created_at);
+CREATE TABLE IF NOT EXISTS insight_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    insight_id TEXT NOT NULL,
+    company_uid TEXT NOT NULL,
+    role TEXT,
+    kind TEXT NOT NULL,
+    comment TEXT,
+    source_url TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS insight_feedback_insight ON insight_feedback (insight_id);
+CREATE INDEX IF NOT EXISTS insight_feedback_company ON insight_feedback (company_uid, kind);
 """
 
 
@@ -164,6 +186,12 @@ def get_trace(conn, trace_id):
     return {**dict(row), "steps": steps, "llm_calls": calls}
 
 
+def trace_output(conn, trace_id, name):
+    row = conn.execute("SELECT output FROM trace_steps WHERE trace_id = ? AND name = ? ORDER BY seq LIMIT 1",
+                       (trace_id, name)).fetchone()
+    return None if row is None else _load(row["output"])
+
+
 def save_insight(conn, insight, score=None, status="ready"):
     with conn:
         row = conn.execute("SELECT id FROM insights WHERE company_uid = ? AND news_id = ?",
@@ -196,6 +224,72 @@ def company_feed(conn, company_uid, limit=20, offset=0, status="ready"):
                         "ORDER BY score DESC, created_at DESC LIMIT ? OFFSET ?",
                         (company_uid, status, limit, offset)).fetchall()
     return [_insight_row(row) for row in rows]
+
+
+def save_answer(conn, insight_id, question, answer, role=None, trace_id=None):
+    answer_id = uuid.uuid4().hex
+    created_at = _now()
+    with conn:
+        conn.execute("INSERT INTO insight_questions (id, insight_id, question, role, created_at, trace_id, answer) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (answer_id, insight_id, question, role, created_at, trace_id, _dump(answer)))
+    return answer_id, created_at
+
+
+def insight_questions(conn, insight_id, limit=50):
+    rows = conn.execute("SELECT * FROM insight_questions WHERE insight_id = ? ORDER BY created_at, rowid LIMIT ?",
+                        (insight_id, limit)).fetchall()
+    return [{**{k: row[k] for k in row.keys() if k != "answer"}, "answer": _load(row["answer"])} for row in rows]
+
+
+def add_feedback(conn, insight_id, company_uid, kind, role=None, comment=None, source_url=None):
+    with conn:
+        cursor = conn.execute("INSERT INTO insight_feedback (insight_id, company_uid, role, kind, comment, source_url, "
+                              "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                              (insight_id, company_uid, role, kind, comment, source_url, _now()))
+    return cursor.lastrowid
+
+
+def feedback_counts(conn, insight_id):
+    rows = conn.execute("SELECT kind, COUNT(*) AS n FROM insight_feedback WHERE insight_id = ? GROUP BY kind",
+                        (insight_id,)).fetchall()
+    return {row["kind"]: row["n"] for row in rows}
+
+
+def hidden_insights(conn, company_uid, role=None):
+    rows = conn.execute("SELECT insight_id, kind FROM insight_feedback WHERE company_uid = ? "
+                        "AND kind IN ('hide', 'unhide') AND (role IS NULL OR role IS ?) ORDER BY id",
+                        (company_uid, role)).fetchall()
+    state = {}
+    for row in rows:
+        state[row["insight_id"]] = row["kind"] == "hide"
+    return {insight_id for insight_id, hidden in state.items() if hidden}
+
+
+def feedback_events(conn, since=None):
+    rows = conn.execute("SELECT f.insight_id, f.company_uid, f.role, f.kind, f.created_at, i.impact "
+                        "FROM insight_feedback f LEFT JOIN insights i ON i.id = f.insight_id "
+                        "WHERE f.created_at >= ? ORDER BY f.id", (since or "",)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def question_counts(conn, since=None):
+    rows = conn.execute("SELECT insight_id, COUNT(*) AS n FROM insight_questions WHERE created_at >= ? "
+                        "GROUP BY insight_id", (since or "",)).fetchall()
+    return {row["insight_id"]: row["n"] for row in rows}
+
+
+def insight_status_counts(conn, since=None):
+    rows = conn.execute("SELECT status, COUNT(*) AS n FROM insights WHERE created_at >= ? GROUP BY status",
+                        (since or "",)).fetchall()
+    return {row["status"]: row["n"] for row in rows}
+
+
+def step_counts(conn, names, since=None):
+    marks = ", ".join("?" * len(names))
+    rows = conn.execute(f"SELECT name, COUNT(DISTINCT trace_id) AS n FROM trace_steps WHERE name IN ({marks}) "
+                        f"AND started_at >= ? GROUP BY name", (*names, since or "")).fetchall()
+    return {row["name"]: row["n"] for row in rows}
 
 
 def usage(conn, since=None):

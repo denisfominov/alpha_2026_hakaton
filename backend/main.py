@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, closing
 from fastapi import FastAPI
 
 from backend.analysis.jobs import JobManager
-from backend.api import insights
+from backend.api import insights, presentation
 from backend.api.routes import router
 from backend.company import db
 from backend.company.index import load_or_build, reference
@@ -36,3 +36,4 @@ def _build_index(app):
 app = FastAPI(title="Alfa Insights", version="0.1.0", lifespan=lifespan)
 app.include_router(router, prefix="/api")
 app.include_router(insights.router, prefix="/api")
+app.include_router(presentation.router, prefix="/api")

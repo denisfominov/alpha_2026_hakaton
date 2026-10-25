@@ -273,3 +273,94 @@ class Insight(BaseModel):
     bank_view: list[Claim] = []
     impact_reason: str | None = None
     trace_id: str | None = None
+
+
+class SourceView(BaseModel):
+    kind: str
+    ref: str
+    title: str | None = None
+    url: str | None = None
+    quote: str | None = None
+
+
+class ClaimView(BaseModel):
+    text: str
+    provenance: Provenance
+    confidence: float | None = None
+    sources: list[SourceView] = []
+
+
+class NewsLink(BaseModel):
+    source: str
+    title: str
+    url: str | None = None
+    published_at: datetime | None = None
+
+
+class InsightCard(BaseModel):
+    id: str
+    company_uid: str
+    news_id: str
+    status: str
+    created_at: datetime
+    score: float | None = None
+    relevance: float
+    impact: Impact
+    impact_reason: str | None = None
+    title: str
+    headline: str | None = None
+    published_at: datetime | None = None
+    news: list[NewsLink] = []
+    event_summary: str | None = None
+    sections: dict[str, list[ClaimView]] = {}
+    provenance_counts: dict[str, int] = {}
+    has_bank_view: bool = False
+    matched_factors: list[str] = []
+    sections_order: list[str] = []
+    role: str | None = None
+    role_score: float | None = None
+    role_focus: list[str] = []
+    feedback: dict[str, int] = {}
+    trace_id: str | None = None
+
+
+class QuestionRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=1000)
+    role: str | None = None
+
+
+class AnswerDraft(BaseModel):
+    answer: str
+    answerable: bool = True
+    claims: list[Claim] = []
+    follow_up: list[str] = []
+
+
+class InsightAnswer(BaseModel):
+    id: str
+    insight_id: str
+    question: str
+    role: str | None = None
+    created_at: datetime
+    answer: str
+    answerable: bool = True
+    claims: list[ClaimView] = []
+    follow_up: list[str] = []
+    issues: list[str] = []
+    trace_id: str | None = None
+
+
+class FeedbackKind(str, Enum):
+    USEFUL = "useful"
+    NOT_USEFUL = "not_useful"
+    HIDE = "hide"
+    UNHIDE = "unhide"
+    OPEN_SOURCE = "open_source"
+
+
+class FeedbackRequest(BaseModel):
+    kind: FeedbackKind
+    role: str | None = None
+    comment: str | None = Field(None, max_length=2000)
+    source_url: str | None = Field(None, max_length=2000)
+
