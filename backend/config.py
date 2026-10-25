@@ -30,6 +30,8 @@ class Settings(BaseSettings):
 
     prompt_variants: dict[str, str] = {}
 
+    bank_analytics: str = "none"
+
 
 @lru_cache
 def get_settings():

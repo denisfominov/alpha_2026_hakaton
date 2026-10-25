@@ -193,6 +193,20 @@ class EventAnalysis(BaseModel):
     uncertainty: list[str] = []
 
 
+class AnalyticsPassage(BaseModel):
+    id: str
+    document: str
+    title: str | None = None
+    published_at: datetime | None = None
+    text: str
+    url: str | None = None
+    factors: list[str] = []
+    score: float | None = None
+
+    def source(self):
+        return SourceRef(kind="alfa_analytics", ref=self.id, quote=self.text[:300], url=self.url)
+
+
 class MatchedFactor(BaseModel):
     factor: str
     contribution: float
