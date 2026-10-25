@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     links_file: str = "df_Fid_Uid_link_hack.csv"
     payments_file: str = "df_Uid_payment_hack.csv"
     company_db_path: Path = REPO_ROOT / "companies.db"
+    insights_db_path: Path = REPO_ROOT / "insights.db"
 
     large_revenue_threshold: float = 15e9
 
@@ -23,6 +24,13 @@ class Settings(BaseSettings):
     llm_model_reasoning: str = "z-ai/glm-5.3-flash"
     llm_model_general: str = "qwen/qwen3.6-35b-a3b"
     llm_timeout_s: float = 60.0
+    llm_max_retries: int = 2
+    llm_temperature: float = 0.2
+    llm_reasoning: dict[str, str] = {"reasoning": "low", "general": "off"}
+
+    prompt_variants: dict[str, str] = {}
+
+    bank_analytics: str = "none"
 
 
 @lru_cache

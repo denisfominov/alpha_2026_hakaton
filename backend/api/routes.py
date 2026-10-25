@@ -1,6 +1,10 @@
+from contextlib import closing
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from backend.schemas import CompanyProfile
+from backend.analysis.match import Matcher
+from backend.news import store
+from backend.schemas import CompanyProfile, NewsMatch
 
 router = APIRouter()
 
@@ -86,3 +90,26 @@ def index_factor(factor: str, request: Request, limit: int = Query(50, ge=1, le=
     top = postings.sort_values("weight", ascending=False).head(limit)
     return {"factor": factor, "companies": int(index.df[factor]), "idf": float(index.idf[factor]),
             "items": top.astype(object).where(top.notna(), None).to_dict(orient="records")}
+
+
+def _matcher(request):
+    index = request.app.state.index
+    if index is None:
+        raise HTTPException(503, "index is still being built")
+    matcher = getattr(request.app.state, "matcher", None)
+    if matcher is None or matcher.index is not index:
+        matcher = request.app.state.matcher = Matcher(index)
+    return matcher
+
+
+@router.get("/companies/{uid}/matches", response_model=list[NewsMatch])
+def company_matches(uid: str, request: Request,
+                    days: float = Query(3, gt=0, le=30),
+                    limit: int = Query(20, ge=1, le=200),
+                    min_score: float = Query(0.3, ge=0)):
+    matcher = _matcher(request)
+    if uid not in matcher:
+        raise HTTPException(404, f"company {uid} is not an active client of a large group")
+    with closing(store.connect()) as conn:
+        items = store.recent_items(conn, days=days)
+    return matcher.for_company(uid, matcher.prepare(items), limit=limit, min_score=min_score)

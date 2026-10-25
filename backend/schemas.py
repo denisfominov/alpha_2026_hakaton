@@ -168,10 +168,96 @@ class NewsItem(BaseModel):
     key_facts: list[str] = []
 
 
+class Direction(str, Enum):
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+    MIXED = "mixed"
+    UNCLEAR = "unclear"
+
+
+class FactorEffect(BaseModel):
+    factor: str
+    direction: Direction
+    mechanism: str
+
+
+class EventAnalysis(BaseModel):
+    business_relevance: float = Field(ge=0, le=1)
+    summary: str
+    event_type: str
+    scope: str
+    horizon: str
+    facts: list[str] = []
+    actors: list[str] = []
+    effects: list[FactorEffect] = []
+    uncertainty: list[str] = []
+
+
+class AnalyticsPassage(BaseModel):
+    id: str
+    document: str
+    title: str | None = None
+    published_at: datetime | None = None
+    text: str
+    url: str | None = None
+    factors: list[str] = []
+    score: float | None = None
+
+    def source(self):
+        return SourceRef(kind="alfa_analytics", ref=self.id, quote=self.text[:300], url=self.url)
+
+
+class MatchedFactor(BaseModel):
+    factor: str
+    contribution: float
+    news_weight: float
+    company_weight: float
+    idf: float
+    scope: str
+    provenance: Provenance
+    news_hits: list[str] = []
+
+
+class NewsMatch(BaseModel):
+    news_id: str
+    company_uid: str
+    score: float
+    title: str
+    url: str | None = None
+    source: str
+    sources: list[str] = []
+    published_at: datetime | None = None
+    freshness: float
+    factors: list[MatchedFactor] = []
+
+
 class Impact(str, Enum):
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
+
+
+class ToolCall(BaseModel):
+    name: str
+    args: dict = {}
+    why: str | None = None
+
+
+class AgentPlan(BaseModel):
+    goal: str
+    tool_calls: list[ToolCall] = []
+
+
+class InsightDraft(BaseModel):
+    relevance: float = Field(ge=0, le=1)
+    impact: Impact
+    impact_reason: str
+    what_happened: list[Claim]
+    why_it_matters: list[Claim]
+    risks: list[Claim] = []
+    opportunities: list[Claim] = []
+    actions: list[Claim] = []
+    bank_view: list[Claim] = []
 
 
 class Insight(BaseModel):
@@ -185,4 +271,5 @@ class Insight(BaseModel):
     opportunities: list[Claim] = []
     actions: list[Claim] = []
     bank_view: list[Claim] = []
+    impact_reason: str | None = None
     trace_id: str | None = None
