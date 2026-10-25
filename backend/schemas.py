@@ -320,6 +320,7 @@ class InsightCard(BaseModel):
     role: str | None = None
     role_score: float | None = None
     role_focus: list[str] = []
+    feedback: dict[str, int] = {}
     trace_id: str | None = None
 
 
@@ -347,4 +348,19 @@ class InsightAnswer(BaseModel):
     follow_up: list[str] = []
     issues: list[str] = []
     trace_id: str | None = None
+
+
+class FeedbackKind(str, Enum):
+    USEFUL = "useful"
+    NOT_USEFUL = "not_useful"
+    HIDE = "hide"
+    UNHIDE = "unhide"
+    OPEN_SOURCE = "open_source"
+
+
+class FeedbackRequest(BaseModel):
+    kind: FeedbackKind
+    role: str | None = None
+    comment: str | None = Field(None, max_length=2000)
+    source_url: str | None = Field(None, max_length=2000)
 

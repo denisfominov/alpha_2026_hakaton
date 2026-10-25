@@ -5,7 +5,7 @@ from backend.analysis.check import SECTIONS
 from backend.interpret.roles import apply_role, rank
 from backend.schemas import ClaimView, InsightCard, NewsLink, SourceView
 
-ROLE_RANK_WINDOW = 200
+FEED_WINDOW = 200
 
 
 def news_links(news_conn, news_ids):
@@ -66,15 +66,18 @@ def _analysis(conn, news_id):
 
 
 def _card(conn, row, links):
-    return build_card(row, links, _analysis(conn, row["news_id"]), _matched_factors(conn, row["trace_id"]))
+    card = build_card(row, links, _analysis(conn, row["news_id"]), _matched_factors(conn, row["trace_id"]))
+    card.feedback = storage.feedback_counts(conn, row["id"])
+    return card
 
 
 def company_cards(conn, news_conn, company_uid, limit=20, offset=0, status="ready", role=None):
-    window = (0, ROLE_RANK_WINDOW) if role else (offset, limit)
-    rows = storage.company_feed(conn, company_uid, limit=window[1], offset=window[0], status=status)
+    hidden = storage.hidden_insights(conn, company_uid, role)
+    rows = [row for row in storage.company_feed(conn, company_uid, limit=FEED_WINDOW, status=status)
+            if row["id"] not in hidden]
     links = news_links(news_conn, [row["news_id"] for row in rows])
     result = [_card(conn, row, links) for row in rows]
-    return rank(result, role)[offset:offset + limit] if role else result
+    return (rank(result, role) if role else result)[offset:offset + limit]
 
 
 def insight_card(conn, news_conn, insight_id, role=None):
