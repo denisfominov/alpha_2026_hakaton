@@ -13,7 +13,7 @@ from backend.analysis import storage
 from backend.config import get_settings
 from backend.llm import prompts
 
-ROLES = ("fast", "reasoning", "general")
+ROLES = ("fast", "reasoning", "general", "vision")
 ALLOWED_MODELS = ("google/gemma-4-26b-a4b-it", "z-ai/glm-5.3-flash", "qwen/qwen3.6-35b-a3b",
                   "deepseek/deepseek-v4.1-flash", "qwen/qwen3-vl-30b-a3b-instruct", "moonshotai/kimi-k2.6")
 FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
