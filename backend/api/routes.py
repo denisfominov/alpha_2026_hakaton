@@ -16,6 +16,11 @@ def _records(frame):
     return frame.astype(object).where(frame.notna(), None).to_dict(orient="records")
 
 
+def _own(request):
+    user = getattr(request.state, "user", None)
+    return None if user is None else set(user.companies)
+
+
 @router.get("/health")
 def health(request: Request):
     data = request.app.state.data
@@ -37,6 +42,8 @@ def companies(request: Request,
               limit: int = Query(50, ge=1, le=500),
               offset: int = Query(0, ge=0)):
     frame = request.app.state.data.companies
+    if (own := _own(request)) is not None:
+        frame = frame[frame.index.isin(own)]
     if clients_only:
         frame = frame[frame["IS_CLIENT"]]
     if large is not None:
@@ -87,6 +94,8 @@ def index_factor(factor: str, request: Request, limit: int = Query(50, ge=1, le=
     postings = index.lookup(factor)
     if postings.empty:
         raise HTTPException(404, f"factor {factor} not found")
+    if (own := _own(request)) is not None:
+        postings = postings[postings["uid"].isin(own)]
     top = postings.sort_values("weight", ascending=False).head(limit)
     return {"factor": factor, "companies": int(index.df[factor]), "idf": float(index.idf[factor]),
             "items": top.astype(object).where(top.notna(), None).to_dict(orient="records")}
