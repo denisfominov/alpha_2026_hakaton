@@ -11,6 +11,7 @@ const t = texts.card;
 const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 const number = new Intl.NumberFormat("ru-RU");
 const PROVENANCES = ["fact", "bank", "model", "hypothesis"];
+const IMPACTS = ["low", "medium", "high"];
 
 type Load = { kind: "loading" } | { kind: "ok"; card: InsightCard } | { kind: "error"; message: string };
 type TraceLoad = { kind: "hidden" } | { kind: "loading" } | { kind: "ok"; trace: Trace } | { kind: "missing" };
@@ -115,6 +116,12 @@ export function InsightPage({ insightId, onBack }: { insightId: string; onBack: 
               <h3>{t.legend}</h3>
               <ul className="plain">
                 {PROVENANCES.map((p) => <li key={p}><Provenance value={p} /> {t.provenanceHint[p]}</li>)}
+              </ul>
+              <h3>{t.impactLegend}</h3>
+              <ul className="plain">
+                {IMPACTS.map((i) => (
+                  <li key={i}><span className={`tag impact-${i}`}>{texts.feed.impact[i]}</span> {t.impactHint[i]}</li>
+                ))}
               </ul>
             </section>
 

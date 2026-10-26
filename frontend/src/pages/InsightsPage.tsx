@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CompanyNewsList } from "../components/CompanyNews";
 import { CompanyPicker } from "../components/CompanyPicker";
 import { Icon } from "../components/Icon";
 import { InsightFeed } from "../components/InsightFeed";
@@ -18,6 +19,7 @@ export function InsightsPage({ user }: Props) {
   const [selection, setSelection] = useState<Selection | null>(() => ownSelection(user));
   const accountRole = roles.find((r) => r === user.role) ?? "cfo";
   const [role, setRole] = useState<Role>(selection?.role ?? accountRole);
+  const [version, setVersion] = useState(0);
 
   const choose = (next: Selection | null) => {
     saveSelection(next);
@@ -44,7 +46,8 @@ export function InsightsPage({ user }: Props) {
             </div>
             <button className="action" onClick={() => choose(null)}>{texts.selected.change}</button>
           </section>
-          <InsightFeed companyId={selection.companyId} role={selection.role} />
+          <InsightFeed companyId={selection.companyId} role={selection.role} onUpdated={() => setVersion((v) => v + 1)} />
+          <CompanyNewsList companyId={selection.companyId} version={version} />
           <ProfileView companyId={selection.companyId} />
         </>
       ) : (

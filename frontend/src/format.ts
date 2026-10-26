@@ -11,3 +11,12 @@ export function rubles(value: number | null) {
 }
 
 export const count = (value: number) => integers.format(value);
+
+const INDEX_BUILDING = "index is still being built";
+const NO_KEY = "LLM_API_KEY";
+
+export function serverError(message: string | null) {
+  if (message?.includes(INDEX_BUILDING)) return texts.preparing;
+  if (message?.includes(NO_KEY)) return texts.feed.noKey;
+  return message ?? "";
+}

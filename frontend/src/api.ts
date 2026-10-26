@@ -208,6 +208,22 @@ export function getCompanies(filter: CompanyFilter) {
 export const getCards = (companyId: string, role: string) =>
   getJson<InsightCard[]>(`/companies/${encodeURIComponent(companyId)}/cards?role=${role}&limit=20`);
 
+export type CompanyNews = {
+  news_id: string;
+  title: string;
+  url: string | null;
+  source: string;
+  sources: string[];
+  published_at: string | null;
+  score: number;
+  factors: string[];
+  status: "insight" | "new" | "rejected";
+  insight_id: string | null;
+};
+
+export const getCompanyNews = (companyId: string) =>
+  getJson<CompanyNews[]>(`/companies/${encodeURIComponent(companyId)}/news?limit=10`);
+
 export const startAnalysis = (companyId: string) =>
   request<Job>(`/companies/${encodeURIComponent(companyId)}/analyze?limit=3&days=3`, { method: "POST" });
 
