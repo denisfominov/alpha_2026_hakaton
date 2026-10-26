@@ -40,6 +40,10 @@ def _text(item):
     return (text or item["title"])[:MAX_TEXT_CHARS]
 
 
+def _date(item):
+    return item.get("published_at") or item.get("fetched_at") or "unknown"
+
+
 def _run_tools(trace, ctx, calls, gathered):
     for tool_call in calls:
         key = tool_call.name if tool_call.name not in gathered else f"{tool_call.name}:{len(gathered)}"
@@ -88,8 +92,8 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
         write_prompt = prompts.get("insight_write")
         draft = trace.run("llm", "write_insight", lambda: llm.structured(
             [{"role": "user", "content": write_prompt.render(
-                news_id=news_id, title=news.item["title"], text=_text(news.item), event=event_json,
-                matched=matched_json, context=_json(gathered))}],
+                news_id=news_id, published_at=_date(news.item), title=news.item["title"], text=_text(news.item),
+                event=event_json, matched=matched_json, context=_json(gathered))}],
             InsightDraft, role=WRITE_ROLE, prompt=write_prompt, purpose="write_insight", max_tokens=WRITE_MAX_TOKENS))
 
         def evidence():
@@ -118,8 +122,8 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
             draft = trace.run("llm", "rewrite_insight", lambda: llm.structured(
                 [{"role": "user", "content": fix_prompt.render(
                     issues=issues,
-                    draft=_json(previous.model_dump(mode="json")), news_id=news_id, title=news.item["title"],
-                    text=_text(news.item), event=event_json, context=_json(gathered))}],
+                    draft=_json(previous.model_dump(mode="json")), news_id=news_id, published_at=_date(news.item),
+                    title=news.item["title"], text=_text(news.item), event=event_json, context=_json(gathered))}],
                 InsightDraft, role=WRITE_ROLE, prompt=fix_prompt, purpose="rewrite_insight",
                 max_tokens=WRITE_MAX_TOKENS))
             draft, report = check.verify(draft, allowed, numbers)
