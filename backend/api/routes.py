@@ -120,7 +120,7 @@ def company_matches(uid: str, request: Request,
                     min_score: float = Query(0.3, ge=0)):
     matcher = _matcher(request)
     if uid not in matcher:
-        raise HTTPException(404, f"company {uid} is not an active client of a large group")
+        raise HTTPException(404, f"company {uid} is not an active client")
     with closing(store.connect()) as conn:
         items = store.recent_items(conn, days=days)
     return matcher.for_company(uid, matcher.prepare(items), limit=limit, min_score=min_score)

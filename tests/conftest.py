@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 os.environ.setdefault("COMPANY_DB_PATH", str(Path(tempfile.mkdtemp()) / "companies.db"))
+os.environ.setdefault("INDEX_WORKERS", "1")
 os.environ.setdefault("AUTH_REQUIRED", "false")
 
 from backend.company.load import load

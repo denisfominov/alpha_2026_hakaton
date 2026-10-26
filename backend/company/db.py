@@ -123,14 +123,22 @@ def last_import_id(conn):
     return conn.execute("SELECT COALESCE(MAX(id), 0) FROM imports WHERE finished_at IS NOT NULL").fetchone()[0]
 
 
+def _read(conn, table, columns):
+    frame = pd.read_sql_query(f"SELECT {', '.join(columns)} FROM {table}", conn)
+    for column in frame.columns:
+        if pd.api.types.is_string_dtype(frame[column]):
+            frame[column] = pd.array(frame[column].tolist(), dtype="str")
+    return frame
+
+
 def read_case(conn):
-    companies = pd.read_sql_query(f"SELECT {', '.join(COMPANY_COLUMNS)} FROM companies", conn)
+    companies = _read(conn, "companies", COMPANY_COLUMNS)
     for column in MARK_COLUMNS:
         companies[column] = companies[column].map({1: True, 0: False})
     companies["REVENUE_COMPANY"] = pd.to_numeric(companies["REVENUE_COMPANY"])
     companies = companies.set_index("SYNTHETIC_U", drop=False)
-    links = pd.read_sql_query(f"SELECT {', '.join(LINK_COLUMNS)} FROM person_links", conn)
-    payments = pd.read_sql_query(f"SELECT {', '.join(RAW_PAYMENT_COLUMNS)} FROM payments", conn)
+    links = _read(conn, "person_links", LINK_COLUMNS)
+    payments = _read(conn, "payments", RAW_PAYMENT_COLUMNS)
     import_id = last_import_id(conn)
     report = [("imports into the database", import_id)]
     companies, links, payments = derive(companies, links, payments, report)

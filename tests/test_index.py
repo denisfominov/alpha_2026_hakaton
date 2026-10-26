@@ -13,13 +13,13 @@ def built(data, tmp_path_factory):
     conn.close()
 
 
-def test_targets_are_large_clients(data):
-    assert sorted(targets(data.companies)) == ["U_1", "U_2"]
+def test_targets_are_active_clients(data):
+    assert sorted(targets(data.companies)) == ["U_1", "U_2", "U_5"]
 
 
 def test_postings_and_idf(built):
     index, _ = built
-    assert index.companies == 2
+    assert index.companies == 3
     assert set(index.lookup("country:КИТАЙ")["uid"]) == {"U_1", "U_2"}
     china = index.lookup("country:КИТАЙ").set_index("uid")
     assert china.loc["U_1", "scope"] == "company" and china.loc["U_2", "scope"] == "group"
