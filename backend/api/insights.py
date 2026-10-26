@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.analysis import storage, tools
-from backend.analysis.agent import analyze_company
+from backend.analysis.agent import MIN_BUSINESS_RELEVANCE, analyze_company
 from backend.analysis.bank import get_source
 from backend.analysis.jobs import JobRejected
 from backend.api.routes import _matcher
@@ -19,6 +19,38 @@ def _company(request, uid):
     if uid not in matcher:
         raise HTTPException(404, f"company {uid} is not an active client of a large group")
     return matcher
+
+
+def news_status(insight, analysis):
+    if insight and insight["status"] == "ready":
+        return "insight"
+    if insight and insight["status"] == "low_relevance":
+        return "rejected"
+    if analysis and analysis["analysis"]["business_relevance"] < MIN_BUSINESS_RELEVANCE:
+        return "rejected"
+    return "new"
+
+
+@router.get("/companies/{uid}/news")
+def company_news(uid: str, request: Request, limit: int = Query(10, ge=1, le=50),
+                 days: float = Query(3, gt=0, le=30), rejected: bool = False):
+    matcher = _company(request, uid)
+    with closing(store.connect()) as news_conn:
+        items = store.recent_items(news_conn, days=days)
+    found = []
+    with closing(storage.connect()) as conn:
+        for match in matcher.for_company(uid, matcher.prepare(items), limit=limit * 3):
+            insight = storage.find_insight(conn, uid, match.news_id)
+            status = news_status(insight, storage.get_event_analysis(conn, match.news_id))
+            if status == "rejected" and not rejected:
+                continue
+            found.append({"news_id": match.news_id, "title": match.title, "url": match.url, "source": match.source,
+                          "sources": match.sources, "published_at": match.published_at, "score": match.score,
+                          "factors": [f.factor for f in match.factors[:4]], "status": status,
+                          "insight_id": insight["id"] if status == "insight" else None})
+            if len(found) == limit:
+                break
+    return found
 
 
 @router.get("/companies/{uid}/feed")
