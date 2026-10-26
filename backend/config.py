@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -23,10 +24,12 @@ class Settings(BaseSettings):
     llm_model_fast: str = "google/gemma-4-26b-a4b-it"
     llm_model_reasoning: str = "z-ai/glm-5.3-flash"
     llm_model_general: str = "qwen/qwen3.6-35b-a3b"
+    llm_model_vision: str = "qwen/qwen3-vl-30b-a3b-instruct"
     llm_timeout_s: float = 60.0
     llm_max_retries: int = 2
     llm_temperature: float = 0.2
     llm_reasoning: dict[str, str] = {"reasoning": "low", "general": "off"}
+    daily_budget_rub: float = Field(100.0, gt=0, le=499)
 
     prompt_variants: dict[str, str] = {}
 

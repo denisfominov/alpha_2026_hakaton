@@ -9,6 +9,7 @@ from backend.analysis.agent import MIN_BUSINESS_RELEVANCE, analyze_company
 from backend.analysis.bank import get_source
 from backend.analysis.jobs import JobRejected
 from backend.api.routes import _matcher
+from backend.config import get_settings
 from backend.news import store
 
 router = APIRouter()
@@ -121,4 +122,6 @@ def job_status(job_id: str, request: Request):
 def llm_usage(hours: float = Query(24, gt=0, le=24 * 30)):
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
     with closing(storage.connect()) as conn:
-        return {"since": since, "models": storage.usage(conn, since)}
+        return {"since": since, "models": storage.usage(conn, since),
+                "spent_today_rub": round(storage.spent_today(conn), 4),
+                "daily_budget_rub": get_settings().daily_budget_rub}

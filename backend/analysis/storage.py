@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel
 
+from backend.analysis.match import HALF_LIFE_HOURS
 from backend.config import get_settings
 
 SCHEMA = """
@@ -51,7 +52,8 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     prompt_tokens INTEGER,
     completion_tokens INTEGER,
     ok INTEGER NOT NULL,
-    error TEXT
+    error TEXT,
+    cost REAL
 );
 CREATE INDEX IF NOT EXISTS llm_calls_trace ON llm_calls (trace_id);
 CREATE TABLE IF NOT EXISTS insights (
@@ -126,6 +128,8 @@ def connect(path=None):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    if "cost" not in {row["name"] for row in conn.execute("PRAGMA table_info(llm_calls)")}:
+        conn.execute("ALTER TABLE llm_calls ADD COLUMN cost REAL")
     return conn
 
 
@@ -144,10 +148,10 @@ def record_llm_call(conn, call, trace_id=None):
     values = asdict(call)
     with conn:
         conn.execute("INSERT INTO llm_calls (trace_id, role, model, prompt, purpose, started_at, ms, prompt_tokens, "
-                     "completion_tokens, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     "completion_tokens, cost, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (trace_id, values["role"], values["model"], values["prompt"], values["purpose"],
                       values["started_at"], values["ms"], values["prompt_tokens"], values["completion_tokens"],
-                      int(values["ok"]), values["error"]))
+                      values["cost"], int(values["ok"]), values["error"]))
 
 
 class Trace:
@@ -193,7 +197,7 @@ def get_trace(conn, trace_id):
         "SELECT kind, name, input, output, started_at, ms, error FROM trace_steps WHERE trace_id = ? ORDER BY seq",
         (trace_id,))]
     calls = [{**dict(r), "ok": bool(r["ok"])} for r in conn.execute(
-        "SELECT role, model, prompt, purpose, started_at, ms, prompt_tokens, completion_tokens, ok, error "
+        "SELECT role, model, prompt, purpose, started_at, ms, prompt_tokens, completion_tokens, cost, ok, error "
         "FROM llm_calls WHERE trace_id = ? ORDER BY id", (trace_id,))]
     return {**dict(row), "steps": steps, "llm_calls": calls}
 
@@ -231,11 +235,17 @@ def find_insight(conn, company_uid, news_id):
     return None if row is None else _insight_row(row)
 
 
+def _current_score(row, now):
+    age_hours = max((now - datetime.fromisoformat(row["created_at"])).total_seconds() / 3600, 0)
+    return round((row["score"] or 0) * 0.5 ** (age_hours / HALF_LIFE_HOURS), 4)
+
+
 def company_feed(conn, company_uid, limit=20, offset=0, status="ready"):
-    rows = conn.execute("SELECT * FROM insights WHERE company_uid = ? AND status = ? "
-                        "ORDER BY score DESC, created_at DESC LIMIT ? OFFSET ?",
-                        (company_uid, status, limit, offset)).fetchall()
-    return [_insight_row(row) for row in rows]
+    rows = conn.execute("SELECT * FROM insights WHERE company_uid = ? AND status = ? ORDER BY created_at DESC",
+                        (company_uid, status)).fetchall()
+    now = datetime.now(timezone.utc)
+    feed = [{**_insight_row(row), "score": _current_score(row, now)} for row in rows]
+    return sorted(feed, key=lambda row: -row["score"])[offset:offset + limit]
 
 
 def save_answer(conn, insight_id, question, answer, role=None, trace_id=None):
@@ -328,6 +338,12 @@ def step_counts(conn, names, since=None):
 def usage(conn, since=None):
     rows = conn.execute("SELECT model, COUNT(*) AS calls, SUM(1 - ok) AS failed, "
                         "SUM(COALESCE(prompt_tokens, 0)) AS prompt_tokens, "
-                        "SUM(COALESCE(completion_tokens, 0)) AS completion_tokens "
+                        "SUM(COALESCE(completion_tokens, 0)) AS completion_tokens, "
+                        "ROUND(SUM(COALESCE(cost, 0)), 4) AS cost_rub "
                         "FROM llm_calls WHERE started_at >= ? GROUP BY model", (since or "",)).fetchall()
     return [dict(row) for row in rows]
+
+
+def spent_today(conn):
+    since = datetime.now(timezone.utc).date().isoformat()
+    return conn.execute("SELECT COALESCE(SUM(cost), 0) FROM llm_calls WHERE started_at >= ?", (since,)).fetchone()[0]

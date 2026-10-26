@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -95,7 +96,8 @@ def test_only_shown_insights_count_towards_the_limit(conn, monkeypatch):
     monkeypatch.setattr(agent, "analyze_event", lambda news, llm, conn: ANALYSIS)
     matcher = SimpleNamespace(for_company=lambda uid, prepared, limit: [match("N_1"), match("N_2"), match("N_3")])
     llm = FakeLLM({"plan": [{"goal": "goal"}] * 3, "write_insight": [draft(0.2, "N_1"), draft(0.9, "N_2")]})
-    done = agent.analyze_company(UID, context("N_1", "N_2", "N_3"), matcher, conn, limit=1, llm_factory=llm.factory)
+    done = agent.analyze_company(UID, context("N_1", "N_2", "N_3"), matcher, conn, limit=1, llm_factory=llm.factory,
+                                 workers=1)
     assert [status for status, _ in done] == ["new"]
     assert storage.get_insight(conn, done[0][1])["news_id"] == "N_2"
 
@@ -129,3 +131,21 @@ def test_failed_check_makes_the_agent_collect_more_data_before_rewriting(conn, r
     assert llm.calls == ["plan", "write_insight", "replan", "rewrite_insight"]
     assert status == "ready"
     assert "group_profile" in steps(conn, insight_id)
+
+
+class NewsAwareLLM(FakeLLM):
+    def structured(self, messages, schema, role="general", prompt=None, purpose=None, **params):
+        self.calls.append(purpose)
+        if purpose == "plan":
+            return schema.model_validate({"goal": "goal"})
+        return schema.model_validate(draft(0.9, re.search(r"N_\d", messages[-1]["content"]).group(0)))
+
+
+def test_news_are_analyzed_in_parallel_and_the_result_keeps_the_limit(conn, monkeypatch):
+    monkeypatch.setattr(agent, "analyze_event", lambda news, llm, conn: ANALYSIS)
+    matcher = SimpleNamespace(for_company=lambda uid, prepared, limit: [match("N_1"), match("N_2"), match("N_3")])
+    llm = NewsAwareLLM({})
+    done = agent.analyze_company(UID, context("N_1", "N_2", "N_3"), matcher, conn, limit=2, llm_factory=llm.factory)
+    assert [status for status, _ in done] == ["new", "new"]
+    assert len({insight_id for _, insight_id in done}) == 2
+    assert llm.calls.count("write_insight") <= 3

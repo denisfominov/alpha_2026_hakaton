@@ -14,9 +14,11 @@ export const count = (value: number) => integers.format(value);
 
 const INDEX_BUILDING = "index is still being built";
 const NO_KEY = "LLM_API_KEY";
+const BUDGET = "daily budget is used up";
 
 export function serverError(message: string | null) {
   if (message?.includes(INDEX_BUILDING)) return texts.preparing;
   if (message?.includes(NO_KEY)) return texts.feed.noKey;
+  if (message?.includes(BUDGET)) return texts.budget;
   return message ?? "";
 }
