@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     bank_analytics: str = "backend.bank.search:AlfaBankAnalytics"
 
+    auth_secret: str = ""
+
 @lru_cache
 def get_settings():
     return Settings()
