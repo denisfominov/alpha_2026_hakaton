@@ -6,6 +6,9 @@ import type { Role } from "../selection";
 import { texts } from "../texts";
 
 const POLL_MS = 3000;
+const REFRESH_EVERY = 5;
+const WATCH_MS = 15000;
+const WATCH_ROUNDS = 12;
 const autoStarted = new Set<string>();
 const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
@@ -71,7 +74,13 @@ export function InsightFeed({ companyId, role, onUpdated }: Props) {
     return () => window.clearTimeout(timer.current);
   }, []);
 
-  const poll = (jobId: string) => {
+  const refresh = () => {
+    getCards(companyId, role)
+      .then((cards) => setLoad({ kind: "ok", cards }))
+      .catch(() => undefined);
+  };
+
+  const poll = (jobId: string, round = 1) => {
     timer.current = window.setTimeout(() => {
       getJob(jobId)
         .then((job) => {
@@ -79,11 +88,20 @@ export function InsightFeed({ companyId, role, onUpdated }: Props) {
           if (job.status === "done") {
             reload();
             onUpdated?.();
+          } else if (job.status !== "failed") {
+            if (round % REFRESH_EVERY === 0) refresh();
+            poll(jobId, round + 1);
           }
-          else if (job.status !== "failed") poll(jobId);
         })
         .catch((error: Error) => setRun({ kind: "error", message: error.message }));
     }, POLL_MS);
+  };
+
+  const watch = (rounds: number) => {
+    timer.current = window.setTimeout(() => {
+      refresh();
+      if (rounds > 1) watch(rounds - 1);
+    }, WATCH_MS);
   };
 
   const analyze = () => {
@@ -92,8 +110,11 @@ export function InsightFeed({ companyId, role, onUpdated }: Props) {
         setRun({ kind: "job", job });
         poll(job.id);
       })
-      .catch((error: Error) => setRun(error.message.includes(ALREADY_RUNNING) ? { kind: "busy" }
-        : { kind: "error", message: error.message }));
+      .catch((error: Error) => {
+        if (!error.message.includes(ALREADY_RUNNING)) return setRun({ kind: "error", message: error.message });
+        setRun({ kind: "busy" });
+        watch(WATCH_ROUNDS);
+      });
   };
 
   const t = texts.feed;
@@ -123,7 +144,9 @@ export function InsightFeed({ companyId, role, onUpdated }: Props) {
 
       {load.kind === "loading" && <p className="muted">{t.loading}</p>}
       {load.kind === "error" && <p className="error-text">{t.error}: {load.message}</p>}
-      {load.kind === "ok" && load.cards.length === 0 && <p className="muted">{t.empty}</p>}
+      {load.kind === "ok" && load.cards.length === 0 && (
+        <p className="muted">{busy || run.kind === "busy" ? t.waiting : t.empty}</p>
+      )}
       {load.kind === "ok" && load.cards.length > 0 && (
         <ul className="insight-list">{load.cards.map((c) => <CardItem key={c.id} card={c} industry={industry} />)}</ul>
       )}
