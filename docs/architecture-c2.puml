@@ -1,0 +1,36 @@
+@startuml architecture-c2
+!include <C4/C4_Container>
+
+title Alfa Insights — диаграмма контейнеров (C4, уровень 2)
+
+LAYOUT_WITH_LEGEND()
+
+Person(user, "Руководитель компании-клиента", "Собственник, гендиректор, финдиректор, казначей, главный бухгалтер")
+
+System_Boundary(alfa, "Alfa Insights — прототип раздела интернет-банка «Альфа-Бизнес»") {
+    Container(web, "Веб-интерфейс", "React, TypeScript, nginx", "Главная «Альфа-Бизнес», вход, лента инсайтов под роль, карточка события, уточняющие вопросы, обратная связь, заявка менеджеру")
+    Container(api, "API и аналитический движок", "Python 3.12, FastAPI", "Профили компаний и групп, индекс чувствительностей, отбор новостей, агент анализа влияния с самопроверкой, подача под роль, демо-вход")
+    Container(collector, "Сборщик новостей", "Python, планировщик", "Раз в 30 минут: загрузка RSS, очистка, склейка дублей")
+    ContainerDb(companies_db, "companies.db", "SQLite", "Компании, группы, связи, платежи; индекс «фактор → компании»")
+    ContainerDb(news_db, "news.db", "SQLite", "Новости и склеенные группы дублей")
+    ContainerDb(insights_db, "insights.db", "SQLite", "Разборы событий, инсайты, трассировки агента, вопросы, обратная связь, заявки, журнал вызовов моделей")
+    ContainerDb(case_files, "Данные кейса", "Файлы, только чтение", "CSV компаний, связей и платежей; аналитика Альфа-Банка: PDF и распознанный текст")
+}
+
+System_Ext(rss, "Новостные источники", "18 открытых RSS-лент: Банк России, Интерфакс, ТАСС, РБК и др.")
+System_Ext(llm, "Шлюз языковых моделей", "OpenAI-совместимый API организаторов: GLM-5.3-Flash, Qwen3.6 35B, Gemma 4 26B")
+
+Rel(user, web, "Читает инсайты, задаёт вопросы, оценивает", "HTTPS")
+Rel(web, api, "REST /api", "HTTP, JSON")
+Rel(api, companies_db, "Профили и индекс", "SQL")
+Rel(api, news_db, "Читает новости", "SQL")
+Rel(api, insights_db, "Пишет и читает инсайты и трассировки", "SQL")
+Rel(api, case_files, "Импорт CSV, поиск по аналитике банка", "файлы")
+Rel(api, llm, "Разбор события, план агента, инсайт, ответы на вопросы", "HTTPS, JSON")
+Rel(collector, rss, "Забирает ленты", "HTTPS, RSS")
+Rel(collector, news_db, "Сохраняет новости", "SQL")
+
+Lay_R(web, api)
+Lay_R(api, llm)
+Lay_D(collector, news_db)
+@enduml
