@@ -334,6 +334,7 @@ export const texts = {
       verify: "проверка вывода",
       rewrite_insight: "исправление вывода",
       drop_failed: "удаление непроверенных утверждений",
+      relevance: "проверка значимости для компании",
     } as Record<string, string>,
     traceRetry: (n: string) => `повторная проверка ${n}`,
     traceError: "ошибка",

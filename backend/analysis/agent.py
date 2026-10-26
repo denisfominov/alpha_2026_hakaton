@@ -15,6 +15,8 @@ PLAN_ROLE = "general"
 WRITE_ROLE = "reasoning"
 MAX_TOOL_CALLS = 6
 MIN_BUSINESS_RELEVANCE = 0.3
+MIN_RELEVANCE = 0.4
+CANDIDATES_PER_INSIGHT = 4
 MAX_TEXT_CHARS = 4000
 WRITE_MAX_TOKENS = 4000
 MAX_REWRITES = 1
@@ -81,8 +83,9 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
                                         gathered)
         draft, report = check.verify(draft, allowed, numbers)
         trace.step("check", "verify", output=report.summary())
+        relevant = draft.relevance >= MIN_RELEVANCE
         fix_prompt = prompts.get("insight_fix")
-        for attempt in range(MAX_REWRITES):
+        for attempt in range(MAX_REWRITES if relevant else 0):
             if report.ok:
                 break
             previous = draft
@@ -100,12 +103,16 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
             draft, complete = check.drop_failed(draft, report)
             status = "ready" if complete else "needs_review"
             trace.step("check", "drop_failed", output={"status": status, "dropped": [i.text() for i in report.issues]})
+        if not relevant:
+            status = "low_relevance"
+            trace.step("check", "relevance", output={"relevance": draft.relevance, "threshold": MIN_RELEVANCE,
+                                                     "status": status})
 
         insight = Insight(company_uid=uid, news_ids=[news_id], trace_id=trace.id, **draft.model_dump())
         insight_id = storage.save_insight(conn, insight, score=match.score, status=status)
         trace.step("output", "insight", output={"insight_id": insight_id, "status": status})
         trace.finish()
-        return insight_id, insight
+        return insight_id, insight, status
     except Exception as e:
         trace.finish("failed", str(e)[:500])
         raise
@@ -114,7 +121,7 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
 
 
 def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=LLM):
-    matches = matcher.for_company(uid, ctx.news, limit=limit * 3)
+    matches = matcher.for_company(uid, ctx.news, limit=limit * CANDIDATES_PER_INSIGHT)
     news_by_id = {n.item["news_id"]: n for n in ctx.news}
     event_llm = llm_factory(on_call=lambda call: storage.record_llm_call(conn, call))
     results = []
@@ -124,7 +131,8 @@ def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=L
                 break
             existing = storage.find_insight(conn, uid, match.news_id)
             if existing and not force:
-                results.append(("cached", existing["id"]))
+                if existing["status"] == "ready":
+                    results.append(("cached", existing["id"]))
                 continue
             news = news_by_id[match.news_id]
             analysis = analyze_event(news, event_llm, conn)
@@ -132,10 +140,14 @@ def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=L
                 log.info("skipped %s: business relevance %.2f", match.news_id, analysis.business_relevance)
                 continue
             try:
-                insight_id, _ = personalize(match, news, analysis, ctx, conn, llm_factory)
-                results.append(("new", insight_id))
+                insight_id, _, status = personalize(match, news, analysis, ctx, conn, llm_factory)
             except LLMError as e:
                 log.warning("insight for %s failed: %s", match.news_id, e)
+                continue
+            if status == "ready":
+                results.append(("new", insight_id))
+            else:
+                log.info("not shown %s: %s", match.news_id, status)
     finally:
         event_llm.close()
     return results
