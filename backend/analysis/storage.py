@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     prompt_tokens INTEGER,
     completion_tokens INTEGER,
     ok INTEGER NOT NULL,
-    error TEXT
+    error TEXT,
+    cost REAL
 );
 CREATE INDEX IF NOT EXISTS llm_calls_trace ON llm_calls (trace_id);
 CREATE TABLE IF NOT EXISTS insights (
@@ -127,6 +128,8 @@ def connect(path=None):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    if "cost" not in {row["name"] for row in conn.execute("PRAGMA table_info(llm_calls)")}:
+        conn.execute("ALTER TABLE llm_calls ADD COLUMN cost REAL")
     return conn
 
 
@@ -145,10 +148,10 @@ def record_llm_call(conn, call, trace_id=None):
     values = asdict(call)
     with conn:
         conn.execute("INSERT INTO llm_calls (trace_id, role, model, prompt, purpose, started_at, ms, prompt_tokens, "
-                     "completion_tokens, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     "completion_tokens, cost, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (trace_id, values["role"], values["model"], values["prompt"], values["purpose"],
                       values["started_at"], values["ms"], values["prompt_tokens"], values["completion_tokens"],
-                      int(values["ok"]), values["error"]))
+                      values["cost"], int(values["ok"]), values["error"]))
 
 
 class Trace:
@@ -194,7 +197,7 @@ def get_trace(conn, trace_id):
         "SELECT kind, name, input, output, started_at, ms, error FROM trace_steps WHERE trace_id = ? ORDER BY seq",
         (trace_id,))]
     calls = [{**dict(r), "ok": bool(r["ok"])} for r in conn.execute(
-        "SELECT role, model, prompt, purpose, started_at, ms, prompt_tokens, completion_tokens, ok, error "
+        "SELECT role, model, prompt, purpose, started_at, ms, prompt_tokens, completion_tokens, cost, ok, error "
         "FROM llm_calls WHERE trace_id = ? ORDER BY id", (trace_id,))]
     return {**dict(row), "steps": steps, "llm_calls": calls}
 
@@ -335,6 +338,12 @@ def step_counts(conn, names, since=None):
 def usage(conn, since=None):
     rows = conn.execute("SELECT model, COUNT(*) AS calls, SUM(1 - ok) AS failed, "
                         "SUM(COALESCE(prompt_tokens, 0)) AS prompt_tokens, "
-                        "SUM(COALESCE(completion_tokens, 0)) AS completion_tokens "
+                        "SUM(COALESCE(completion_tokens, 0)) AS completion_tokens, "
+                        "ROUND(SUM(COALESCE(cost, 0)), 4) AS cost_rub "
                         "FROM llm_calls WHERE started_at >= ? GROUP BY model", (since or "",)).fetchall()
     return [dict(row) for row in rows]
+
+
+def spent_today(conn):
+    since = datetime.now(timezone.utc).date().isoformat()
+    return conn.execute("SELECT COALESCE(SUM(cost), 0) FROM llm_calls WHERE started_at >= ?", (since,)).fetchone()[0]

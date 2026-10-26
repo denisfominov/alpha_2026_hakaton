@@ -2,12 +2,14 @@ import json
 import logging
 import re
 import time
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import openai
 from pydantic import BaseModel, ValidationError
 
+from backend.analysis import storage
 from backend.config import get_settings
 from backend.llm import prompts
 
@@ -15,6 +17,7 @@ ROLES = ("fast", "reasoning", "general")
 ALLOWED_MODELS = ("google/gemma-4-26b-a4b-it", "z-ai/glm-5.3-flash", "qwen/qwen3.6-35b-a3b",
                   "deepseek/deepseek-v4.1-flash", "qwen/qwen3-vl-30b-a3b-instruct", "moonshotai/kimi-k2.6")
 FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
+BUDGET_EXCEEDED = "daily budget is used up"
 
 log = logging.getLogger("llm")
 
@@ -33,6 +36,7 @@ class LLMCall:
     purpose: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cost: float | None = None
     ok: bool = True
     error: str | None = None
 
@@ -47,11 +51,13 @@ class Usage:
     def totals(self):
         result = {}
         for call in self.calls:
-            item = result.setdefault(call.model, {"calls": 0, "failed": 0, "prompt_tokens": 0, "completion_tokens": 0})
+            item = result.setdefault(call.model, {"calls": 0, "failed": 0, "prompt_tokens": 0, "completion_tokens": 0,
+                                                  "cost_rub": 0.0})
             item["calls"] += 1
             item["failed"] += not call.ok
             item["prompt_tokens"] += call.prompt_tokens or 0
             item["completion_tokens"] += call.completion_tokens or 0
+            item["cost_rub"] += call.cost or 0
         return result
 
 
@@ -81,16 +87,23 @@ class LLM:
             raise LLMError(f"model {model} is not in the allowed list")
         return model
 
+    def _check_budget(self):
+        with closing(storage.connect(self.settings.insights_db_path)) as conn:
+            spent = storage.spent_today(conn)
+        if spent >= self.settings.daily_budget_rub:
+            raise LLMError(f"{BUDGET_EXCEEDED}: {spent:.2f} of {self.settings.daily_budget_rub:.0f} RUB")
+
     def _record(self, call):
         self.usage.add(call)
-        log.info("call role=%s model=%s prompt=%s ms=%d in=%s out=%s ok=%s%s", call.role, call.model, call.prompt,
-                 call.ms, call.prompt_tokens, call.completion_tokens, call.ok,
+        log.info("call role=%s model=%s prompt=%s ms=%d in=%s out=%s cost=%s ok=%s%s", call.role, call.model,
+                 call.prompt, call.ms, call.prompt_tokens, call.completion_tokens, call.cost, call.ok,
                  f" error={call.error}" if call.error else "")
         if self.on_call:
             self.on_call(call)
 
     def chat(self, messages, role="general", prompt=None, purpose=None, **params):
         model = self.model(role)
+        self._check_budget()
         call = LLMCall(role=role, model=model, started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                        ms=0, prompt=prompt.id if prompt else None, purpose=purpose)
         effort = params.pop("reasoning", self.settings.llm_reasoning.get(role))
@@ -117,6 +130,7 @@ class LLM:
         call.ms = int((time.monotonic() - started) * 1000)
         if response is not None and response.usage:
             call.prompt_tokens, call.completion_tokens = response.usage.prompt_tokens, response.usage.completion_tokens
+            call.cost = getattr(response.usage, "cost", None)
         self._record(call)
 
     def structured(self, messages, schema: type[BaseModel], role="general", prompt=None, purpose=None, **params):

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { askQuestion, getQuestions, type InsightAnswer } from "../api";
+import { serverError } from "../format";
 import { texts } from "../texts";
 import { Claim, type OpenSource } from "./Claims";
 
@@ -28,7 +29,7 @@ export function AskPanel({ insightId, role, onOpen }: Props) {
         setAnswers((list) => [...list, answer]);
         setQuestion("");
       })
-      .catch((e: Error) => setError(e.message.includes(NO_KEY) ? t.noKey : e.message))
+      .catch((e: Error) => setError(e.message.includes(NO_KEY) ? t.noKey : serverError(e.message)))
       .finally(() => setBusy(false));
   };
 

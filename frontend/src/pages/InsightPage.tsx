@@ -10,6 +10,7 @@ import { texts } from "../texts";
 const t = texts.card;
 const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 const number = new Intl.NumberFormat("ru-RU");
+const money = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const PROVENANCES = ["fact", "bank", "model", "hypothesis"];
 const IMPACTS = ["low", "medium", "high"];
 
@@ -24,9 +25,10 @@ function stepName(name: string) {
 function TraceView({ trace }: { trace: Trace }) {
   const seconds = trace.steps.reduce((sum, s) => sum + (s.ms ?? 0), 0) / 1000;
   const tokens = trace.llm_calls.reduce((sum, c) => sum + (c.prompt_tokens ?? 0) + (c.completion_tokens ?? 0), 0);
+  const cost = trace.llm_calls.reduce((sum, c) => sum + (c.cost ?? 0), 0);
   return (
     <>
-      <p className="muted small">{t.traceTotal(trace.steps.length, seconds.toFixed(1), trace.llm_calls.length, number.format(tokens))}</p>
+      <p className="muted small">{t.traceTotal(trace.steps.length, seconds.toFixed(1), trace.llm_calls.length, number.format(tokens), money.format(cost))}</p>
       <ol className="trace">
         {trace.steps.map((step, i) => (
           <li key={i} className={step.error ? "trace-error" : ""}>

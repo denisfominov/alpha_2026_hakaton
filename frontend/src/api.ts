@@ -143,6 +143,7 @@ export type LlmCall = {
   ms: number;
   prompt_tokens: number | null;
   completion_tokens: number | null;
+  cost: number | null;
   ok: boolean;
 };
 
