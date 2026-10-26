@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { Account } from "../session";
 import { texts } from "../texts";
 import { Icon, type IconName } from "./Icon";
 import { ServerStatus } from "./ServerStatus";
@@ -19,9 +20,10 @@ const menu: { icon: IconName; label: string; badge?: string }[] = [
   { icon: "card", label: texts.menu.cards },
 ];
 
-type Props = { page: Page; onNavigate: (page: Page) => void; children: ReactNode };
+type Props = { page: Page; onNavigate: (page: Page) => void; user: Account; onLogout: () => void; children: ReactNode };
 
-export function Shell({ page, onNavigate, children }: Props) {
+export function Shell({ page, onNavigate, user, onLogout, children }: Props) {
+  const roleName = texts.picker.roles[user.role as keyof typeof texts.picker.roles] ?? user.role;
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -64,9 +66,10 @@ export function Shell({ page, onNavigate, children }: Props) {
           <span className="topbar-icon"><Icon name="bell" /></span>
           <div className="companies">
             <strong>{texts.myCompanies}</strong>
-            <span>{texts.userName}</span>
+            <span>{texts.login.userLine(roleName, user.login, user.companies.length)}</span>
           </div>
           <span className="boss">{texts.boss}</span>
+          <button className="logout" onClick={onLogout}>{texts.login.logout}</button>
         </header>
         {children}
       </div>
