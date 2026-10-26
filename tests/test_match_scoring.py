@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from backend.analysis.match import TITLE_WEIGHT, Matcher, foreign_countries, news_factors
 from backend.company.index import SensitivityIndex
@@ -51,3 +52,15 @@ def test_foreign_country_specific_news_scores_lower_without_ties():
     without_ties, with_ties = matcher.score(news, "U_1"), matcher.score(news, "U_2")
     key_rate = lambda m: next(f.contribution for f in m.factors if f.factor == "key_rate")
     assert key_rate(without_ties) < key_rate(with_ties)
+
+
+def test_country_mention_cannot_outweigh_business_factors():
+    matcher = Matcher(index([
+        ("U_1", "G1", "country:КАЗАХСТАН", 1.0, "company", "fact"),
+        ("U_1", "G1", "key_rate", 0.1, "company", "fact"),
+    ]))
+    news = matcher.prepare([item("Казахстан снизил ключевую ставку")])[0]
+    match = matcher.score(news, "U_1")
+    contribution = {f.factor: f.contribution for f in match.factors}
+    assert contribution["country:КАЗАХСТАН"] > contribution["key_rate"]
+    assert match.score == pytest.approx(2 * contribution["key_rate"] * news.freshness, abs=1e-3)

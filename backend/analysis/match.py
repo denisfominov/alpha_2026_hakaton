@@ -21,6 +21,7 @@ MAX_SOURCE_BONUS = 0.3
 MIN_SCORE = 0.3
 CONTEXT_PREFIXES = ("country:", "region:")
 GENERIC_FACTORS = {factor_names.TAXES, factor_names.REGULATION}
+MAX_CONTEXT_SHARE = 1.0
 FOREIGN_FACTOR = 0.2
 COUNTRY_SPECIFIC = {factor_names.KEY_RATE, factor_names.INFLATION, factor_names.TAXES, factor_names.REGULATION,
                     factor_names.LABOR, factor_names.CONSUMER, factor_names.REAL_ESTATE,
@@ -140,10 +141,13 @@ class Matcher:
         if not any(not is_context(m.factor) for m in matched):
             return None
         matched.sort(key=lambda m: -m.contribution)
+        substance = sum(m.contribution for m in matched if not is_context(m.factor))
+        context = sum(m.contribution for m in matched if is_context(m.factor))
+        total = substance + min(context, substance * MAX_CONTEXT_SHARE)
         item = news.item
         return NewsMatch(
             news_id=item["news_id"], company_uid=uid,
-            score=round(sum(m.contribution for m in matched) * news.freshness * (1 + news.bonus), 4),
+            score=round(total * news.freshness * (1 + news.bonus), 4),
             title=item["title"], url=item.get("url"), source=item["source"], sources=news.sources,
             published_at=_time(item), freshness=round(news.freshness, 4), factors=matched)
 
