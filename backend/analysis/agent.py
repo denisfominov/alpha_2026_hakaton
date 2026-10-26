@@ -1,6 +1,8 @@
 import argparse
 import json
 import logging
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 
 from backend.analysis import check, storage, tools
@@ -18,6 +20,7 @@ MAX_EXTRA_CALLS = 3
 MIN_BUSINESS_RELEVANCE = 0.3
 MIN_RELEVANCE = 0.4
 CANDIDATES_PER_INSIGHT = 4
+WORKERS = 3
 MAX_TEXT_CHARS = 4000
 WRITE_MAX_TOKENS = 4000
 MAX_REWRITES = 1
@@ -150,37 +153,47 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
         llm.close()
 
 
-def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=LLM):
-    matches = matcher.for_company(uid, ctx.news, limit=limit * CANDIDATES_PER_INSIGHT)
-    news_by_id = {n.item["news_id"]: n for n in ctx.news}
-    event_llm = llm_factory(on_call=lambda call: storage.record_llm_call(conn, call))
-    results = []
-    try:
-        for match in matches:
-            if len(results) >= limit:
-                break
-            existing = storage.find_insight(conn, uid, match.news_id)
-            if existing and not force:
-                if existing["status"] == "ready":
-                    results.append(("cached", existing["id"]))
-                continue
-            news = news_by_id[match.news_id]
+def _db_path(conn):
+    return conn.execute("PRAGMA database_list").fetchone()["file"]
+
+
+def _analyze(match, news, ctx, path, force, llm_factory):
+    with closing(storage.connect(path)) as conn:
+        existing = storage.find_insight(conn, match.company_uid, match.news_id)
+        if existing and not force:
+            return ("cached", existing["id"]) if existing["status"] == "ready" else None
+        event_llm = llm_factory(on_call=lambda call: storage.record_llm_call(conn, call))
+        try:
             analysis = analyze_event(news, event_llm, conn)
-            if analysis.business_relevance < MIN_BUSINESS_RELEVANCE:
-                log.info("skipped %s: business relevance %.2f", match.news_id, analysis.business_relevance)
-                continue
-            try:
-                insight_id, _, status = personalize(match, news, analysis, ctx, conn, llm_factory)
-            except LLMError as e:
-                log.warning("insight for %s failed: %s", match.news_id, e)
-                continue
-            if status == "ready":
-                results.append(("new", insight_id))
-            else:
-                log.info("not shown %s: %s", match.news_id, status)
-    finally:
-        event_llm.close()
-    return results
+        finally:
+            event_llm.close()
+        if analysis.business_relevance < MIN_BUSINESS_RELEVANCE:
+            log.info("skipped %s: business relevance %.2f", match.news_id, analysis.business_relevance)
+            return None
+        try:
+            insight_id, _, status = personalize(match, news, analysis, ctx, conn, llm_factory)
+        except LLMError as e:
+            log.warning("insight for %s failed: %s", match.news_id, e)
+            return None
+        if status != "ready":
+            log.info("not shown %s: %s", match.news_id, status)
+            return None
+        return "new", insight_id
+
+
+def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=LLM, workers=WORKERS):
+    queue = deque(matcher.for_company(uid, ctx.news, limit=limit * CANDIDATES_PER_INSIGHT))
+    news_by_id = {n.item["news_id"]: n for n in ctx.news}
+    path = _db_path(conn)
+    results, running = [], set()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while len(results) < limit and (queue or running):
+            while queue and len(running) < workers:
+                match = queue.popleft()
+                running.add(pool.submit(_analyze, match, news_by_id[match.news_id], ctx, path, force, llm_factory))
+            done, running = wait(running, return_when=FIRST_COMPLETED)
+            results += [result for result in (future.result() for future in done) if result]
+    return results[:limit]
 
 
 if __name__ == "__main__":
