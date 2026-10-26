@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     insights_db_path: Path = REPO_ROOT / "insights.db"
 
     large_revenue_threshold: float = 15e9
+    index_workers: int = 4
 
     llm_base_url: str = ""
     llm_api_key: str = ""

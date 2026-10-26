@@ -17,7 +17,7 @@ router = APIRouter()
 def _company(request, uid):
     matcher = _matcher(request)
     if uid not in matcher:
-        raise HTTPException(404, f"company {uid} is not an active client of a large group")
+        raise HTTPException(404, f"company {uid} is not an active client")
     return matcher
 
 
