@@ -1,3 +1,5 @@
+import { loadSession, saveSession, SESSION_EXPIRED, type Account, type Session } from "./session";
+
 export type Health = {
   status: string;
   companies: number;
@@ -155,7 +157,14 @@ export type Job = {
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
+  const session = loadSession();
+  const headers = new Headers(init?.headers);
+  if (session) headers.set("Authorization", `Bearer ${session.token}`);
+  const response = await fetch(`/api${path}`, { ...init, headers });
+  if (response.status === 401 && session) {
+    saveSession(null);
+    window.dispatchEvent(new Event(SESSION_EXPIRED));
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const detail = body && typeof body.detail === "string" ? `: ${body.detail}` : "";
@@ -213,6 +222,11 @@ const json = (body: unknown): RequestInit => ({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
+
+export const login = (name: string, password: string) =>
+  request<Session>("/auth/login", json({ login: name, password }));
+
+export const getMe = () => getJson<Account>("/auth/me");
 
 export const getQuestions = (insightId: string) =>
   getJson<InsightAnswer[]>(`/insights/${encodeURIComponent(insightId)}/questions`);
