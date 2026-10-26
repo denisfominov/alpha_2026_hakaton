@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel
 
+from backend.analysis.match import HALF_LIFE_HOURS
 from backend.config import get_settings
 
 SCHEMA = """
@@ -231,11 +232,17 @@ def find_insight(conn, company_uid, news_id):
     return None if row is None else _insight_row(row)
 
 
+def _current_score(row, now):
+    age_hours = max((now - datetime.fromisoformat(row["created_at"])).total_seconds() / 3600, 0)
+    return round((row["score"] or 0) * 0.5 ** (age_hours / HALF_LIFE_HOURS), 4)
+
+
 def company_feed(conn, company_uid, limit=20, offset=0, status="ready"):
-    rows = conn.execute("SELECT * FROM insights WHERE company_uid = ? AND status = ? "
-                        "ORDER BY score DESC, created_at DESC LIMIT ? OFFSET ?",
-                        (company_uid, status, limit, offset)).fetchall()
-    return [_insight_row(row) for row in rows]
+    rows = conn.execute("SELECT * FROM insights WHERE company_uid = ? AND status = ? ORDER BY created_at DESC",
+                        (company_uid, status)).fetchall()
+    now = datetime.now(timezone.utc)
+    feed = [{**_insight_row(row), "score": _current_score(row, now)} for row in rows]
+    return sorted(feed, key=lambda row: -row["score"])[offset:offset + limit]
 
 
 def save_answer(conn, insight_id, question, answer, role=None, trace_id=None):
