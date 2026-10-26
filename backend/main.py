@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from backend.analysis.jobs import JobManager
 from backend.api import auth, insights, presentation
 from backend.api.routes import router
+from backend.auth.guard import require_login
 from backend.company import db
 from backend.company.index import load_or_build, reference
 from backend.company.profile import ProfileBuilder
@@ -34,6 +35,7 @@ def _build_index(app):
 
 
 app = FastAPI(title="Alfa Insights", version="0.1.0", lifespan=lifespan)
+app.middleware("http")(require_login)
 app.include_router(router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(insights.router, prefix="/api")
