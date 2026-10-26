@@ -175,6 +175,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const getJson = <T>(path: string) => request<T>(path);
 
+export async function openBankDocument(documentId: string, page?: string) {
+  const tab = window.open("", "_blank");
+  const session = loadSession();
+  const headers = new Headers();
+  if (session) headers.set("Authorization", `Bearer ${session.token}`);
+  const response = await fetch(`/api/bank/documents/${encodeURIComponent(documentId)}/pdf`, { headers });
+  if (!response.ok) {
+    tab?.close();
+    throw new Error(`${response.status} ${response.statusText}`);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const target = page ? `${url}#page=${page}` : url;
+  if (tab) tab.location.href = target;
+  else window.location.assign(target);
+}
+
 export const getHealth = () => getJson<Health>("/health");
 
 export const getReference = () => getJson<Reference>("/reference");

@@ -1,8 +1,10 @@
 from contextlib import closing
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 
 from backend.analysis.match import Matcher
+from backend.bank.documents import bank_dir, load_catalog
 from backend.news import store
 from backend.schemas import CompanyProfile, NewsMatch
 
@@ -122,3 +124,12 @@ def company_matches(uid: str, request: Request,
     with closing(store.connect()) as conn:
         items = store.recent_items(conn, days=days)
     return matcher.for_company(uid, matcher.prepare(items), limit=limit, min_score=min_score)
+
+
+@router.get("/bank/documents/{document_id}/pdf")
+def bank_document(document_id: str):
+    entry = next((d for d in load_catalog() if d["id"] == document_id), None)
+    path = bank_dir() / entry["file"] if entry else None
+    if path is None or not path.is_file():
+        raise HTTPException(404, f"document {document_id} not found")
+    return FileResponse(path, media_type="application/pdf")
