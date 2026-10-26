@@ -56,6 +56,7 @@ def metrics(conn, since=None):
         "ai_quality": {
             "insights_by_status": statuses,
             "needs_review_rate": _rate(statuses.get("needs_review", 0), sum(statuses.values())),
+            "low_relevance_rate": _rate(statuses.get("low_relevance", 0), sum(statuses.values())),
             "drafts_written": written,
             "rewrite_rate": _rate(steps.get("rewrite_insight", 0), written),
             "claims_dropped_rate": _rate(steps.get("drop_failed", 0), written),

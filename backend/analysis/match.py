@@ -3,13 +3,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from backend import factors as factor_names
-from backend.match.tags import tag_text, to_factors
+from backend.match.tags import lemmas, tag_text, to_factors
 from backend.schemas import MatchedFactor, NewsMatch, Provenance
 
 TITLE_WEIGHT = 1.0
 BODY_BASE_WEIGHT = 0.4
 BODY_HIT_WEIGHT = 0.2
 BODY_MAX_WEIGHT = 0.8
+LONG_TEXT_CHARS = 2000
+LONG_TEXT_MIN_HITS = 2
 PROVENANCE_FACTOR = {Provenance.FACT.value: 1.0, Provenance.HYPOTHESIS.value: 0.6}
 SCOPE_FACTOR = {"company": 1.0, "group": 0.5}
 HALF_LIFE_HOURS = 48
@@ -19,6 +21,13 @@ MAX_SOURCE_BONUS = 0.3
 MIN_SCORE = 0.3
 CONTEXT_PREFIXES = ("country:", "region:")
 GENERIC_FACTORS = {factor_names.TAXES, factor_names.REGULATION}
+FOREIGN_FACTOR = 0.2
+COUNTRY_SPECIFIC = {factor_names.KEY_RATE, factor_names.INFLATION, factor_names.TAXES, factor_names.REGULATION,
+                    factor_names.LABOR, factor_names.CONSUMER, factor_names.REAL_ESTATE,
+                    factor_names.PUBLIC_PROCUREMENT, factor_names.ENERGY_TARIFFS, factor_names.IT_REGULATION,
+                    factor_names.HEALTHCARE, factor_names.TOURISM, factor_names.SANCTIONS}
+RUSSIA_WORDS = {"россия", "российский", "рф", "рубль", "госдума", "минэкономразвития", "росстат"}
+SOURCE_COUNTRIES = {"KZ": "КАЗАХСТАН", "BY": "БЕЛАРУСЬ", "UZ": "УЗБЕКИСТАН"}
 
 
 @dataclass
@@ -28,6 +37,7 @@ class PreparedNews:
     factors: dict
     freshness: float
     bonus: float
+    foreign: frozenset = frozenset()
 
 
 def _time(item):
@@ -52,11 +62,25 @@ def group_news(items):
 def news_factors(item):
     title = to_factors(tag_text(item["title"]))
     text = " ".join([item["title"], item.get("summary") or "", item.get("body") or ""])
+    damping = min(1.0, LONG_TEXT_CHARS / max(len(text), 1))
     result = {}
     for factor, hits in to_factors(tag_text(text)).items():
-        body_weight = min(BODY_MAX_WEIGHT, BODY_BASE_WEIGHT + BODY_HIT_WEIGHT * (len(hits) - 1))
-        result[factor] = (TITLE_WEIGHT if factor in title else body_weight, hits)
+        if factor in title:
+            result[factor] = (TITLE_WEIGHT, hits)
+        elif damping == 1.0 or len(hits) >= LONG_TEXT_MIN_HITS:
+            body_weight = min(BODY_MAX_WEIGHT, BODY_BASE_WEIGHT + BODY_HIT_WEIGHT * (len(hits) - 1))
+            result[factor] = (round(body_weight * damping, 4), hits)
     return result
+
+
+def foreign_countries(item, factors):
+    in_title = {factor for factor, (weight, _) in factors.items() if weight == TITLE_WEIGHT}
+    if set(lemmas(item["title"])) & RUSSIA_WORDS or any(f.startswith("region:") for f in in_title):
+        return frozenset()
+    countries = {factor for factor in in_title if factor.startswith("country:")}
+    if not countries and item.get("country") in SOURCE_COUNTRIES:
+        countries = {factor_names.country(SOURCE_COUNTRIES[item["country"]])}
+    return frozenset(countries)
 
 
 def is_context(factor):
@@ -89,14 +113,18 @@ class Matcher:
         prepared = []
         for group_id, main, sources in group_news(items):
             if group_id not in self._factors:
-                self._factors[group_id] = news_factors(main)
-            prepared.append(PreparedNews(item={**main, "news_id": group_id}, sources=sources,
-                                         factors=self._factors[group_id], freshness=freshness(main, now),
-                                         bonus=min(MAX_SOURCE_BONUS, SOURCE_BONUS * (len(sources) - 1))))
+                found = news_factors(main)
+                self._factors[group_id] = (found, foreign_countries(main, found))
+            found, foreign = self._factors[group_id]
+            prepared.append(PreparedNews(item={**main, "news_id": group_id}, sources=sources, factors=found,
+                                         freshness=freshness(main, now),
+                                         bonus=min(MAX_SOURCE_BONUS, SOURCE_BONUS * (len(sources) - 1)),
+                                         foreign=foreign))
         return prepared
 
     def score(self, news, uid):
         company = self.companies.get(uid, {})
+        foreign = bool(news.foreign) and not any(country in company for country in news.foreign)
         matched = []
         for factor, (news_weight, hits) in news.factors.items():
             if factor not in company:
@@ -104,6 +132,8 @@ class Matcher:
             company_weight, scope, provenance = company[factor]
             idf = self.idf.get(factor, 0.0)
             contribution = news_weight * company_weight * idf * PROVENANCE_FACTOR[provenance] * SCOPE_FACTOR[scope]
+            if foreign and (factor in COUNTRY_SPECIFIC or factor.startswith("industry:")):
+                contribution *= FOREIGN_FACTOR
             matched.append(MatchedFactor(factor=factor, contribution=round(contribution, 4), news_weight=news_weight,
                                          company_weight=company_weight, idf=idf, scope=scope,
                                          provenance=provenance, news_hits=hits))

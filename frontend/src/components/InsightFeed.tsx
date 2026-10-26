@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCards, getJob, getReference, startAnalysis, type InsightCard, type Job } from "../api";
+import { serverError } from "../format";
 import { factorLabel } from "../profileText";
 import type { Role } from "../selection";
 import { texts } from "../texts";
 
 const POLL_MS = 3000;
-const NO_KEY = "LLM_API_KEY";
-
-const failure = (message: string | null) => (message?.includes(NO_KEY) ? texts.feed.noKey : message ?? "");
+const autoStarted = new Set<string>();
 const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
 type Load = { kind: "loading" } | { kind: "ok"; cards: InsightCard[] } | { kind: "error"; message: string };
-type Run = { kind: "idle" } | { kind: "job"; job: Job } | { kind: "error"; message: string };
+type Run = { kind: "idle" } | { kind: "job"; job: Job } | { kind: "busy" } | { kind: "error"; message: string };
+
+const ALREADY_RUNNING = "already running";
 
 function CardItem({ card, industry }: { card: InsightCard; industry: (key: string) => string }) {
   const t = texts.feed;
@@ -40,7 +41,9 @@ function CardItem({ card, industry }: { card: InsightCard; industry: (key: strin
   );
 }
 
-export function InsightFeed({ companyId, role }: { companyId: string; role: Role }) {
+type Props = { companyId: string; role: Role; onUpdated?: () => void };
+
+export function InsightFeed({ companyId, role, onUpdated }: Props) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [run, setRun] = useState<Run>({ kind: "idle" });
   const [industries, setIndustries] = useState<Record<string, string>>({});
@@ -49,7 +52,13 @@ export function InsightFeed({ companyId, role }: { companyId: string; role: Role
   const reload = useCallback(() => {
     setLoad({ kind: "loading" });
     getCards(companyId, role)
-      .then((cards) => setLoad({ kind: "ok", cards }))
+      .then((cards) => {
+        setLoad({ kind: "ok", cards });
+        if (cards.length === 0 && !autoStarted.has(companyId)) {
+          autoStarted.add(companyId);
+          analyze();
+        }
+      })
       .catch((error: Error) => setLoad({ kind: "error", message: error.message }));
   }, [companyId, role]);
 
@@ -67,7 +76,10 @@ export function InsightFeed({ companyId, role }: { companyId: string; role: Role
       getJob(jobId)
         .then((job) => {
           setRun({ kind: "job", job });
-          if (job.status === "done") reload();
+          if (job.status === "done") {
+            reload();
+            onUpdated?.();
+          }
           else if (job.status !== "failed") poll(jobId);
         })
         .catch((error: Error) => setRun({ kind: "error", message: error.message }));
@@ -80,7 +92,8 @@ export function InsightFeed({ companyId, role }: { companyId: string; role: Role
         setRun({ kind: "job", job });
         poll(job.id);
       })
-      .catch((error: Error) => setRun({ kind: "error", message: error.message }));
+      .catch((error: Error) => setRun(error.message.includes(ALREADY_RUNNING) ? { kind: "busy" }
+        : { kind: "error", message: error.message }));
   };
 
   const t = texts.feed;
@@ -102,10 +115,11 @@ export function InsightFeed({ companyId, role }: { companyId: string; role: Role
           {run.job.status === "queued" && t.queued}
           {run.job.status === "running" && t.running}
           {run.job.status === "done" && t.done(run.job.results.filter((r) => r.insight_id).length)}
-          {run.job.status === "failed" && `${t.failed}: ${failure(run.job.error)}`}
+          {run.job.status === "failed" && `${t.failed}: ${serverError(run.job.error)}`}
         </p>
       )}
-      {run.kind === "error" && <p className="error-text">{t.failed}: {failure(run.message)}</p>}
+      {run.kind === "busy" && <p className="status-line">{t.alreadyRunning}</p>}
+      {run.kind === "error" && <p className="error-text">{t.failed}: {serverError(run.message)}</p>}
 
       {load.kind === "loading" && <p className="muted">{t.loading}</p>}
       {load.kind === "error" && <p className="error-text">{t.error}: {load.message}</p>}

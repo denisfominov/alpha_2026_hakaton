@@ -4,7 +4,7 @@ import logging
 from contextlib import closing
 
 from backend.analysis import check, storage, tools
-from backend.analysis.bank import get_source
+from backend.analysis.bank import NoBankAnalytics, get_source
 from backend.analysis.event import analyze_event
 from backend.analysis.match import Matcher
 from backend.llm import prompts
@@ -14,10 +14,14 @@ from backend.schemas import AgentPlan, Insight, InsightDraft
 PLAN_ROLE = "general"
 WRITE_ROLE = "reasoning"
 MAX_TOOL_CALLS = 6
+MAX_EXTRA_CALLS = 3
 MIN_BUSINESS_RELEVANCE = 0.3
+MIN_RELEVANCE = 0.4
+CANDIDATES_PER_INSIGHT = 4
 MAX_TEXT_CHARS = 4000
 WRITE_MAX_TOKENS = 4000
 MAX_REWRITES = 1
+MISSING_DATA = {"no_sources", "empty_section", "fact_without_fact_source", "bank_provenance"}
 
 log = logging.getLogger("agent")
 
@@ -34,6 +38,24 @@ def _matched(match):
 def _text(item):
     text = "\n".join(part for part in (item.get("summary"), item.get("body")) if part)
     return (text or item["title"])[:MAX_TEXT_CHARS]
+
+
+def _date(item):
+    return item.get("published_at") or item.get("fetched_at") or "unknown"
+
+
+def _run_tools(trace, ctx, calls, gathered):
+    for tool_call in calls:
+        key = tool_call.name if tool_call.name not in gathered else f"{tool_call.name}:{len(gathered)}"
+        try:
+            gathered[key] = trace.run("tool", tool_call.name, lambda: tools.call(ctx, tool_call.name, tool_call.args),
+                                      input=tool_call.args)
+        except tools.ToolError as e:
+            log.warning("tool call skipped: %s", e)
+
+
+def _has_bank(gathered):
+    return any(kind == check.BANK_SOURCE_KIND for kind, _ in check.collect_sources(gathered))
 
 
 def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
@@ -60,37 +82,48 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
                 max_calls=MAX_TOOL_CALLS, uid=uid, tools=tools.describe(), event=event_json, matched=matched_json,
                 context=_json(gathered))}],
             AgentPlan, role=PLAN_ROLE, prompt=plan_prompt, purpose="plan"))
-        for tool_call in plan.tool_calls[:MAX_TOOL_CALLS]:
-            key = tool_call.name if tool_call.name not in gathered else f"{tool_call.name}:{len(gathered)}"
-            try:
-                gathered[key] = trace.run("tool", tool_call.name, lambda: tools.call(ctx, tool_call.name,
-                                                                                      tool_call.args),
-                                          input=tool_call.args)
-            except tools.ToolError as e:
-                log.warning("tool call skipped: %s", e)
+        _run_tools(trace, ctx, plan.tool_calls[:MAX_TOOL_CALLS], gathered)
+        if not _has_bank(gathered) and not isinstance(ctx.bank, NoBankAnalytics):
+            args = {"query": analysis.summary,
+                    "factors": sorted({effect.factor for effect in analysis.effects} | set(matched_factors))}
+            gathered["bank_analytics:retry"] = trace.run("tool", "bank_analytics_retry", lambda: tools.call(
+                ctx, "bank_analytics", args), input=args)
 
         write_prompt = prompts.get("insight_write")
         draft = trace.run("llm", "write_insight", lambda: llm.structured(
             [{"role": "user", "content": write_prompt.render(
-                news_id=news_id, title=news.item["title"], text=_text(news.item), event=event_json,
-                matched=matched_json, context=_json(gathered))}],
+                news_id=news_id, published_at=_date(news.item), title=news.item["title"], text=_text(news.item),
+                event=event_json, matched=matched_json, context=_json(gathered))}],
             InsightDraft, role=WRITE_ROLE, prompt=write_prompt, purpose="write_insight", max_tokens=WRITE_MAX_TOKENS))
 
-        allowed = check.collect_sources(gathered) | {("news", news_id), ("event_analysis", news_id)}
-        numbers = check.context_numbers(news.item["title"], _text(news.item), analysis.model_dump(mode="json"),
-                                        gathered)
+        def evidence():
+            return (check.collect_sources(gathered) | {("news", news_id), ("event_analysis", news_id)},
+                    check.context_numbers(news.item["title"], _text(news.item), analysis.model_dump(mode="json"),
+                                          gathered))
+
+        allowed, numbers = evidence()
         draft, report = check.verify(draft, allowed, numbers)
         trace.step("check", "verify", output=report.summary())
-        fix_prompt = prompts.get("insight_fix")
-        for attempt in range(MAX_REWRITES):
+        relevant = draft.relevance >= MIN_RELEVANCE
+        fix_prompt, replan_prompt = prompts.get("insight_fix"), prompts.get("agent_replan")
+        for attempt in range(MAX_REWRITES if relevant else 0):
             if report.ok:
                 break
+            issues = "\n".join(f"- {i.text()}" for i in report.issues)
+            if any(i.kind in MISSING_DATA for i in report.issues):
+                replan = trace.run("llm", "replan", lambda: llm.structured(
+                    [{"role": "user", "content": replan_prompt.render(
+                        max_calls=MAX_EXTRA_CALLS, uid=uid, issues=issues, tools=tools.describe(), event=event_json,
+                        matched=matched_json, context=_json(gathered))}],
+                    AgentPlan, role=PLAN_ROLE, prompt=replan_prompt, purpose="replan"))
+                _run_tools(trace, ctx, replan.tool_calls[:MAX_EXTRA_CALLS], gathered)
+                allowed, numbers = evidence()
             previous = draft
             draft = trace.run("llm", "rewrite_insight", lambda: llm.structured(
                 [{"role": "user", "content": fix_prompt.render(
-                    issues="\n".join(f"- {i.text()}" for i in report.issues),
-                    draft=_json(previous.model_dump(mode="json")), news_id=news_id, title=news.item["title"],
-                    text=_text(news.item), event=event_json, context=_json(gathered))}],
+                    issues=issues,
+                    draft=_json(previous.model_dump(mode="json")), news_id=news_id, published_at=_date(news.item),
+                    title=news.item["title"], text=_text(news.item), event=event_json, context=_json(gathered))}],
                 InsightDraft, role=WRITE_ROLE, prompt=fix_prompt, purpose="rewrite_insight",
                 max_tokens=WRITE_MAX_TOKENS))
             draft, report = check.verify(draft, allowed, numbers)
@@ -100,12 +133,16 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
             draft, complete = check.drop_failed(draft, report)
             status = "ready" if complete else "needs_review"
             trace.step("check", "drop_failed", output={"status": status, "dropped": [i.text() for i in report.issues]})
+        if not relevant:
+            status = "low_relevance"
+            trace.step("check", "relevance", output={"relevance": draft.relevance, "threshold": MIN_RELEVANCE,
+                                                     "status": status})
 
         insight = Insight(company_uid=uid, news_ids=[news_id], trace_id=trace.id, **draft.model_dump())
         insight_id = storage.save_insight(conn, insight, score=match.score, status=status)
         trace.step("output", "insight", output={"insight_id": insight_id, "status": status})
         trace.finish()
-        return insight_id, insight
+        return insight_id, insight, status
     except Exception as e:
         trace.finish("failed", str(e)[:500])
         raise
@@ -114,7 +151,7 @@ def personalize(match, news, analysis, ctx, conn, llm_factory=LLM):
 
 
 def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=LLM):
-    matches = matcher.for_company(uid, ctx.news, limit=limit * 3)
+    matches = matcher.for_company(uid, ctx.news, limit=limit * CANDIDATES_PER_INSIGHT)
     news_by_id = {n.item["news_id"]: n for n in ctx.news}
     event_llm = llm_factory(on_call=lambda call: storage.record_llm_call(conn, call))
     results = []
@@ -124,7 +161,8 @@ def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=L
                 break
             existing = storage.find_insight(conn, uid, match.news_id)
             if existing and not force:
-                results.append(("cached", existing["id"]))
+                if existing["status"] == "ready":
+                    results.append(("cached", existing["id"]))
                 continue
             news = news_by_id[match.news_id]
             analysis = analyze_event(news, event_llm, conn)
@@ -132,10 +170,14 @@ def analyze_company(uid, ctx, matcher, conn, limit=3, force=False, llm_factory=L
                 log.info("skipped %s: business relevance %.2f", match.news_id, analysis.business_relevance)
                 continue
             try:
-                insight_id, _ = personalize(match, news, analysis, ctx, conn, llm_factory)
-                results.append(("new", insight_id))
+                insight_id, _, status = personalize(match, news, analysis, ctx, conn, llm_factory)
             except LLMError as e:
                 log.warning("insight for %s failed: %s", match.news_id, e)
+                continue
+            if status == "ready":
+                results.append(("new", insight_id))
+            else:
+                log.info("not shown %s: %s", match.news_id, status)
     finally:
         event_llm.close()
     return results
