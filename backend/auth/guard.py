@@ -34,4 +34,5 @@ async def require_login(request, call_next):
         uid = await run_in_threadpool(insight_company, insight.group(1))
     if uid is not None and uid not in user.companies:
         return JSONResponse({"detail": "no access to this company"}, status_code=403)
+    request.state.user = user
     return await call_next(request)

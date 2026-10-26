@@ -1,4 +1,4 @@
-import type { ClaimView, SourceView } from "../api";
+import { openBankDocument, type ClaimView, type SourceView } from "../api";
 import { texts } from "../texts";
 
 const t = texts.card;
@@ -20,6 +20,16 @@ function bankSource(ref: string) {
   return page?.startsWith("p") ? `${title}, ${t.page(page.slice(1))}` : title;
 }
 
+function BankLink({ reference, label, onOpen }: { reference: string; label: string; onOpen?: OpenSource }) {
+  const [documentId, page] = reference.split(":");
+  const open = (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    onOpen?.(`alfa_analytics:${reference}`);
+    openBankDocument(documentId, page?.startsWith("p") ? page.slice(1) : undefined).catch(() => undefined);
+  };
+  return <a href="#" onClick={open}>{label}</a>;
+}
+
 export function ExternalLink({ url, label, onOpen }: { url: string; label: string; onOpen?: OpenSource }) {
   return <a href={url} target="_blank" rel="noreferrer" onClick={() => onOpen?.(url)}>{label}</a>;
 }
@@ -31,7 +41,8 @@ function Source({ source, onOpen }: { source: SourceView; onOpen?: OpenSource })
   return (
     <li title={source.quote ?? undefined}>
       <span className="muted">{kind}{label ? ": " : ""}</span>
-      {source.url ? <ExternalLink url={source.url} label={label || source.url} onOpen={onOpen} /> : label}
+      {source.url ? <ExternalLink url={source.url} label={label || source.url} onOpen={onOpen} />
+        : source.kind === "alfa_analytics" ? <BankLink reference={source.ref} label={label} onOpen={onOpen} /> : label}
       {source.kind === "alfa_analytics" && source.quote && <q className="quote">{source.quote}</q>}
     </li>
   );

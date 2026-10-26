@@ -1,8 +1,10 @@
 from contextlib import closing
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 
 from backend.analysis.match import Matcher
+from backend.bank.documents import bank_dir, load_catalog
 from backend.news import store
 from backend.schemas import CompanyProfile, NewsMatch
 
@@ -14,6 +16,11 @@ SUMMARY_COLUMNS = ["SYNTHETIC_U", "GROUP_ID", "CL_TYPE", "MAINOKVED_CODE", "MAIN
 
 def _records(frame):
     return frame.astype(object).where(frame.notna(), None).to_dict(orient="records")
+
+
+def _own(request):
+    user = getattr(request.state, "user", None)
+    return None if user is None else set(user.companies)
 
 
 @router.get("/health")
@@ -37,6 +44,8 @@ def companies(request: Request,
               limit: int = Query(50, ge=1, le=500),
               offset: int = Query(0, ge=0)):
     frame = request.app.state.data.companies
+    if (own := _own(request)) is not None:
+        frame = frame[frame.index.isin(own)]
     if clients_only:
         frame = frame[frame["IS_CLIENT"]]
     if large is not None:
@@ -87,6 +96,8 @@ def index_factor(factor: str, request: Request, limit: int = Query(50, ge=1, le=
     postings = index.lookup(factor)
     if postings.empty:
         raise HTTPException(404, f"factor {factor} not found")
+    if (own := _own(request)) is not None:
+        postings = postings[postings["uid"].isin(own)]
     top = postings.sort_values("weight", ascending=False).head(limit)
     return {"factor": factor, "companies": int(index.df[factor]), "idf": float(index.idf[factor]),
             "items": top.astype(object).where(top.notna(), None).to_dict(orient="records")}
@@ -113,3 +124,12 @@ def company_matches(uid: str, request: Request,
     with closing(store.connect()) as conn:
         items = store.recent_items(conn, days=days)
     return matcher.for_company(uid, matcher.prepare(items), limit=limit, min_score=min_score)
+
+
+@router.get("/bank/documents/{document_id}/pdf")
+def bank_document(document_id: str):
+    entry = next((d for d in load_catalog() if d["id"] == document_id), None)
+    path = bank_dir() / entry["file"] if entry else None
+    if path is None or not path.is_file():
+        raise HTTPException(404, f"document {document_id} not found")
+    return FileResponse(path, media_type="application/pdf")

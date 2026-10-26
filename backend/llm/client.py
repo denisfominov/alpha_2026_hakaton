@@ -12,6 +12,8 @@ from backend.config import get_settings
 from backend.llm import prompts
 
 ROLES = ("fast", "reasoning", "general")
+ALLOWED_MODELS = ("google/gemma-4-26b-a4b-it", "z-ai/glm-5.3-flash", "qwen/qwen3.6-35b-a3b",
+                  "deepseek/deepseek-v4.1-flash", "qwen/qwen3-vl-30b-a3b-instruct", "moonshotai/kimi-k2.6")
 FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
 
 log = logging.getLogger("llm")
@@ -74,7 +76,10 @@ class LLM:
     def model(self, role):
         if role not in ROLES:
             raise LLMError(f"unknown model role {role}")
-        return getattr(self.settings, f"llm_model_{role}")
+        model = getattr(self.settings, f"llm_model_{role}")
+        if model not in ALLOWED_MODELS:
+            raise LLMError(f"model {model} is not in the allowed list")
+        return model
 
     def _record(self, call):
         self.usage.add(call)

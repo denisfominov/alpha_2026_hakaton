@@ -36,7 +36,7 @@ def company_profile(ctx, uid):
     return {
         "uid": p.uid, "industry": p.industry, "industry_label": p.industry_label,
         "okved": f"{p.okved_code} {p.okved_name}", "region": p.region, "revenue": p.revenue,
-        "group_revenue": p.group_revenue, "is_large": p.is_large, "products": p.products,
+        "group_revenue": p.group_revenue, "group_revenue_over_15bn": p.is_large, "products": p.products,
         "trade_countries": p.trade_countries, "features": {f.name: f.value for f in p.features},
         "positions": [{"scope": x.scope, "key": x.key, "rank": x.rank, "peers": x.peers,
                        "revenue_share_in_sample": x.revenue_share_in_sample} for x in p.positions],
