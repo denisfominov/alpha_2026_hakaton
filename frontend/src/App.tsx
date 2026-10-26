@@ -72,7 +72,7 @@ export default function App() {
   return (
     <Shell page={route.page} onNavigate={navigate} user={session.user} onLogout={signOut}>
       {route.page === "home" && <HomePage onOpenInsights={() => navigate("insights")} />}
-      {route.page === "insights" && !route.insightId && <InsightsPage />}
+      {route.page === "insights" && !route.insightId && <InsightsPage user={session.user} />}
       {route.insightId && <InsightPage insightId={route.insightId} onBack={() => navigate("insights")} />}
     </Shell>
   );

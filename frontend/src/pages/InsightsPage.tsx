@@ -3,12 +3,21 @@ import { CompanyPicker } from "../components/CompanyPicker";
 import { Icon } from "../components/Icon";
 import { InsightFeed } from "../components/InsightFeed";
 import { ProfileView } from "../components/ProfileView";
-import { loadSelection, saveSelection, type Role, type Selection } from "../selection";
+import { loadSelection, roles, saveSelection, type Role, type Selection } from "../selection";
+import type { Account } from "../session";
 import { texts } from "../texts";
 
-export function InsightsPage() {
-  const [selection, setSelection] = useState<Selection | null>(loadSelection);
-  const [role, setRole] = useState<Role>(selection?.role ?? "cfo");
+type Props = { user: Account };
+
+function ownSelection(user: Account) {
+  const selection = loadSelection();
+  return selection && user.companies.some((c) => c.SYNTHETIC_U === selection.companyId) ? selection : null;
+}
+
+export function InsightsPage({ user }: Props) {
+  const [selection, setSelection] = useState<Selection | null>(() => ownSelection(user));
+  const accountRole = roles.find((r) => r === user.role) ?? "cfo";
+  const [role, setRole] = useState<Role>(selection?.role ?? accountRole);
 
   const choose = (next: Selection | null) => {
     saveSelection(next);
@@ -39,7 +48,8 @@ export function InsightsPage() {
           <ProfileView companyId={selection.companyId} />
         </>
       ) : (
-        <CompanyPicker role={role} onRole={setRole} onPick={(companyId) => choose({ companyId, role })} />
+        <CompanyPicker companies={user.companies} role={role} onRole={setRole}
+          onPick={(companyId) => choose({ companyId, role })} />
       )}
     </div>
   );

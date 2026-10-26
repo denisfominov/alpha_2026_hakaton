@@ -104,6 +104,7 @@ export const texts = {
       accountant: "Главный бухгалтер",
     },
     companyTitle: "Компания",
+    yourCompanies: "Компании вашей группы, к которым у вас есть доступ",
     largeOnly: "Только крупный бизнес (выручка группы > 15 млрд ₽)",
     allRegions: "Все регионы",
     okvedPlaceholder: "Код ОКВЭД, например 46 или 41.20",
